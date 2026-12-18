@@ -1,6 +1,7 @@
 """Mazda CAN USB logger — Windows GUI (also runs on Linux/macOS with Tk)."""
 import csv
 import datetime
+import json
 import queue
 import threading
 import time
@@ -11,6 +12,8 @@ from serial.tools import list_ports
 from logger_protocol import HEADER, decode
 from signal_explorer import ExplorerModel
 from explorer_ui import ExplorerView
+from research_wizard import Wizard
+from wizard_ui import WizardView
 
 def utc():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
@@ -29,8 +32,9 @@ class Logger:
         self.path = tk.StringVar(value="Select a CSV file when connecting.")
         self.stopping = False
         self.explorer = None
+        self.wizard = None
         root.title("Mazda CAN Logger")
-        root.geometry("560x390")
+        root.geometry("560x420")
         root.minsize(510, 320)
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
@@ -59,6 +63,7 @@ class Logger:
         ttk.Label(frame, textvariable=self.state, wraplength=490).grid(row=6, column=0, columnspan=3, sticky="w")
         ttk.Label(frame, textvariable=self.stats, wraplength=490).grid(row=7, column=0, columnspan=3, sticky="w", pady=8)
         ttk.Button(frame, text="Signal Explorer", command=self.open_explorer).grid(row=8,column=0,columnspan=3,sticky="ew",pady=5)
+        ttk.Button(frame, text="Test Wizard", command=self.open_wizard).grid(row=9,column=0,columnspan=3,sticky="ew",pady=5)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         root.after(100, self.poll)
@@ -67,6 +72,11 @@ class Logger:
         if self.explorer is None:
             self.explorer = ExplorerView(self.root,self.send)
         self.explorer.show()
+
+    def open_wizard(self):
+        if self.wizard is None:
+            self.wizard = WizardView(self.root,self.send,self.rate.get)
+        self.wizard.show()
 
     def refresh(self):
         ports = [p.device for p in list_ports.comports()]
@@ -103,6 +113,8 @@ class Logger:
     def send(self, command, note=None):
         if self.thread and not self.stopping:
             self.commands.put((command, note))
+            return True
+        return False
 
     def marker(self):
         note = self.note.get().strip()
@@ -139,11 +151,15 @@ class Logger:
                     self.explorer.result(data)
                 elif kind == "explorer_invalid" and self.explorer:
                     self.explorer.invalidate(data)
+                elif kind == "wizard" and self.wizard:
+                    self.wizard.update(data)
                 elif kind == "done":
                     self.thread = None
                     self.controls(False)
                     self.connect_button.configure(text="Connect and save CSV")
                     self.state.set(data)
+                    if self.wizard and self.wizard.active:
+                        self.wizard.update(dict(state="error",message="Disconnected. Incomplete experiment."))
                     if self.explorer:
                         self.explorer.invalidate("Disconnected; start a new baseline after reconnect.")
                         self.explorer.update(([],[]))
@@ -176,15 +192,36 @@ class Logger:
                 writer.writeheader()
                 def event(kind, note):
                     writer.writerow(dict(kind=kind, host_utc=utc(), note=note))
+                def mark_for_wizard(note):
+                    nonlocal token
+                    token += 1
+                    notes[token]=note
+                    device.write(f"MARK {token}\n".encode())
+                    event("marker_requested",note)
+                def record_wizard(kind, payload):
+                    event(kind,json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+                    file.flush()
+                wizard=Wizard(lambda data:self.events.put(("wizard",data)),mark_for_wizard,record_wizard)
                 device.write(b"\nLOG\n")
                 handshake = time.monotonic()+5
                 while True:
                     while not self.commands.empty():
                         command, note = self.commands.get_nowait()
                         if command == "DISCONNECT":
+                            wizard.cancel("Disconnected by operator.")
                             device.write(b"STOP\n")
                             closing, deadline = True, time.monotonic()+4
+                        elif command=="WIZARD_START":
+                            test_id,rate,tolerance=note
+                            wizard.start(test_id,rate,tolerance)
+                        elif command=="WIZARD_STEP":
+                            wizard.step(note)
+                        elif command=="WIZARD_CANCEL":
+                            wizard.cancel()
                         elif command in ("BASELINE","COMPARE"):
+                            if wizard.active:
+                                self.events.put(("explorer_result",("message","Test Wizard is active; finish or cancel first.")))
+                                continue
                             error=explorer.begin(command.lower())
                             message=error or ("Collecting 2 seconds of device-time data. Keep the state unchanged.")
                             self.events.put(("explorer_result",("message",message)) if error else ("explorer_invalid",message))
@@ -201,6 +238,7 @@ class Logger:
                             event("marker_requested", note)
                         else:
                             if command.startswith("START") or command == "STOP":
+                                wizard.cancel("CAN session changed.")
                                 invalidate("CAN session changed; take a new baseline.")
                             device.write((command+"\n").encode())
                             event("command", command)
@@ -213,22 +251,30 @@ class Logger:
                         except (ValueError, UnicodeError):
                             bad += 1
                             invalidate("Invalid USB record; take a new baseline.")
+                            wizard.cancel("Invalid USB record.")
                             continue
                         writer.writerow(row)
+                        if row["kind"]=="marker":
+                            wizard.marker(row)
                         if row["kind"] == "frame":
                             seq, us = row["sequence"], row["device_us"]
                             if previous is not None:
                                 if us < previous_us:
                                     event("warning", "Device timestamp reset; new capture segment")
                                     invalidate("Device reset; take a new baseline.")
+                                    wizard.cancel("Device reset.")
                                     explorer.latest.clear()
                                 else:
                                     delta = (seq-previous) & 0xffffffff
                                     if 1 < delta < 0x80000000:
                                         gaps += delta-1
                                         invalidate("USB sequence gap; take a new baseline.")
+                                        wizard.cancel("USB sequence gap.")
+                                    elif delta!=1:
+                                        wizard.cancel("Unexpected USB frame sequence.")
                             previous, previous_us = seq, us
                             frames += 1
+                            wizard.frame(row)
                             match=explorer.frame(row)
                             if match:
                                 self.events.put(("explorer_result",match))
@@ -237,6 +283,7 @@ class Logger:
                                 else:
                                     event("explorer_result",match[1])
                         if row["kind"] == "status":
+                            wizard.status(row)
                             old_rate,old_loss=explorer.rate,explorer.loss
                             explorer.status(row)
                             if old_rate!=explorer.rate or (old_loss is not None and old_loss!=explorer.loss):
@@ -254,7 +301,9 @@ class Logger:
                     if len(buffer) > 65536:
                         buffer.clear()
                         bad += 1
+                        wizard.cancel("USB line buffer overflow.")
                     now = time.monotonic()
+                    wizard.tick()
                     if explorer.window is not None and now>=explorer.deadline:
                         invalidate("Not enough CAN traffic to complete window; retry.")
                     if now-last_snapshot>=1:
