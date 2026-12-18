@@ -32,7 +32,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v8 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, SRAM, HELP"); }
+static void help() { Serial.println("SWD-DIAG v9 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, SRAM <hex offset>, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -53,7 +53,7 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v8; both SWD pins high impedance");
+    Serial.println("DONE v9; both SWD pins high impedance");
 }
 struct DiagnosticLog {
     void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
@@ -63,11 +63,11 @@ struct DiagnosticLog {
     }
     void note(const char* name) { Serial.println(name); }
 };
-static void identify(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false) {
+static void identify(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0) {
     GpioBus b{50,true}; DiagnosticLog log;
     b.begin();
     swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
-    const bool ok=diagnostic.run(statusOnly,hardware,preflight,survey);
+    const bool ok=diagnostic.run(statusOnly,hardware,preflight,survey,offset);
     b.stop();
     Serial.println(survey?(ok?"SRAM DONE; pins high impedance":"SRAM STOP; pins high impedance"):preflight?(ok?"PREFLIGHT DONE; pins high impedance":"PREFLIGHT STOP; pins high impedance"):hardware?(ok?"HARDWARE DONE; pins high impedance":"HARDWARE STOP; pins high impedance"):statusOnly?(ok?"STATUS DONE; pins high impedance":"STATUS STOP; pins high impedance"):(ok?"IDENT DONE; pins high impedance":"IDENT STOP; pins high impedance"));
 }
@@ -85,7 +85,12 @@ void loop() {
             else if(!overflow && !strcmp(line,"STATUS")) identify(true);
             else if(!overflow && !strcmp(line,"HARDWARE")) identify(true,true);
             else if(!overflow && !strcmp(line,"PREFLIGHT")) identify(true,false,true);
-            else if(!overflow && !strcmp(line,"SRAM")) identify(true,false,false,true);
+            else if(!overflow && !strncmp(line,"SRAM ",5)) {
+                char* end=nullptr;
+                unsigned long offset=strtoul(line+5,&end,16);
+                if(end!=line+5 && !*end && offset<0x8000 && !(offset&255)) identify(true,false,false,true,offset);
+                else Serial.println("ERROR SRAM OFFSET");
+            }
             else help();
             n=0; overflow=false;
         } else if(n<sizeof(line)-1) line[n++]=char(c);
