@@ -58,7 +58,7 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run() {
+    bool run(bool statusOnly=false) {
         select(b,Mode::CLASSIC);
         uint32_t d=0;
         if(!dpRead("DPIDR",0,d) || d!=0x2ba01477) return false;
@@ -84,7 +84,15 @@ public:
         if((d&0x77)!=0x42) { log.note("CSW_CONFIG_REJECTED"); return false; }
         if(!memory("CPUID",0xe000ed00,d)) return false;
         if((d>>24)!=0x41) { log.note("CPUID_NOT_ARM"); return false; }
-        if(!memory("FLASH_08000000",0x08000000,d) ||
+        if(statusOnly) {
+            // N32G43x candidate: read the latched option status, not option bytes.
+            if(!memory("N32_CANDIDATE_FLASH_OB",0x4002201c,d)) return false;
+            if(d&1) log.note("CANDIDATE_OPTION_BYTE_ERROR");
+            log.value("CANDIDATE_RDP1",(d>>1)&1);
+            log.value("CANDIDATE_RDP2",(d>>31)&1);
+            if(!memory("N32_CANDIDATE_FLASH_STS",0x4002200c,d)) return false;
+            if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
+        } else if(!memory("FLASH_08000000",0x08000000,d) ||
            !memory("FLASH_08000004",0x08000004,d) ||
            !memory("FLASH_08002800",0x08002800,d) ||
            !memory("FLASH_08002804",0x08002804,d)) return false;

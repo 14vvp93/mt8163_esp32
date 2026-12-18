@@ -63,6 +63,30 @@ int main() {
     wr(true,0,0x23000002);apr(0);
     for(auto a:addr){wr(true,4,a);apr(12);}
     rd(false,4);assert(p==b.tx.size());
+    Wire st; Log sl;
+    st.rd(0x2ba01477);st.wr();st.rd(0x20);st.wr();st.wr();st.rd(0xf0000000);
+    st.wr();st.ap(0x24770011);st.ap(0xe00ff003);st.ap(0);st.wr();st.ap(0x23000040);
+    st.wr();st.ap(0x23000042);
+    const uint32_t statusAddr[]={0xe000ed00,0x4002201c,0x4002200c,0xe0042000};
+    const uint32_t statusVal[]={0x410fc241,2,0,0x12345678};
+    for(unsigned i=0;i<4;++i){st.wr();st.ap(statusVal[i]);}
+    st.rd(0xf0000000);
+    swd::Diagnostic<Wire,Log> status(st,sl);assert(status.run(true));assert(st.pos==st.rx.size());
+    bool rdp1=false,rdp2=false;
+    for(const auto& v:sl.values) {
+        if(v.first=="CANDIDATE_RDP1")rdp1=v.second==1;
+        if(v.first=="CANDIDATE_RDP2")rdp2=v.second==0;
+    }
+    assert(rdp1 && rdp2);
+    p=56+16+56+8;
+    auto sr=[&](bool ap,unsigned a){checkTransaction(st,p,ap,true,a);};
+    auto sw=[&](bool ap,unsigned a,uint32_t d){checkTransaction(st,p,ap,false,a,d);};
+    auto sa=[&](unsigned a){sr(true,a);sr(false,12);};
+    sr(false,0);sw(false,8,0);sr(false,4);sw(false,0,0x1e);sw(false,4,0x50000000);sr(false,4);
+    sw(false,8,0xf0);sa(12);sa(8);sa(4);sw(false,8,0);sa(0);
+    sw(true,0,0x23000002);sa(0);
+    for(auto a:statusAddr){sw(true,4,a);sa(12);}
+    sr(false,4);assert(p==st.tx.size());
     Wire f;Log fl;f.rd(0x2ba01477);f.wr();f.rd(0);f.reply(4,false);
     swd::Diagnostic<Wire,Log> fail(f,fl);assert(!fail.run());assert(fl.failure=="ABORT_CLEAR_STICKY");assert(f.pos==f.rx.size());
     Wire w;Log wl;for(unsigned i=0;i<16;++i)w.reply(2,true);

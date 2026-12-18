@@ -43,3 +43,17 @@ Inspect all output before planning a backup or further write operations.
 Host regression checks request bytes, posted reads, exact allowed writes,
 WAIT bound, FAULT, parity, and unsupported overrun stop. No physical
 validation of IDENT yet.
+
+## v4: STATUS
+
+Physical V3 returned DPIDR 2BA01477, AP IDR 24770011, CPUID 410FC241
+(Cortex-M4 r0p1), then FAULT on first flash word. RDP is plausible,
+not confirmed. STATUS repeats the working debug initialization and
+reads candidate N32G43x latched FLASH_OB (4002201C) and FLASH_STS
+(4002200C), plus candidate debug ID (E0042000). It does not read Flash
+content, write option bytes, unlock, halt, reset, or erase.
+FLASH_OB bit 1 and bit 31 are reported as candidate RDP1 and RDP2 flags,
+conditional on MCU identity. Reference: N32G43x user manual v2.5.0
+sections 2.2.1.8–9 and 2.2.4.1.
+No protection changes; L1 to L0 would erase main Flash on N32G43x.
+The physical V4 result is not yet known.
