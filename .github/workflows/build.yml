@@ -2,6 +2,17 @@ name: ESP32-S3 build
 on:
   push:
     branches: [main]
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'lib/**'
+      - 'tests/**'
+      - 'platformio.ini'
+      - 'docs/FLASH.md'
+      - 'tools/**'
+      - '!tools/swd_diag/**'
+      - '!tools/swd_probe/**'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 permissions:
   contents: read
