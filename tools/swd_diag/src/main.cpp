@@ -32,7 +32,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v4 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HELP"); }
+static void help() { Serial.println("SWD-DIAG v5 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -53,7 +53,7 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v4; both SWD pins high impedance");
+    Serial.println("DONE v5; both SWD pins high impedance");
 }
 struct DiagnosticLog {
     void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
@@ -63,13 +63,13 @@ struct DiagnosticLog {
     }
     void note(const char* name) { Serial.println(name); }
 };
-static void identify(bool statusOnly=false) {
+static void identify(bool statusOnly=false, bool hardware=false) {
     GpioBus b{50,true}; DiagnosticLog log;
     b.begin();
     swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
-    const bool ok=diagnostic.run(statusOnly);
+    const bool ok=diagnostic.run(statusOnly,hardware);
     b.stop();
-    Serial.println(statusOnly?(ok?"STATUS DONE; pins high impedance":"STATUS STOP; pins high impedance"):(ok?"IDENT DONE; pins high impedance":"IDENT STOP; pins high impedance"));
+    Serial.println(hardware?(ok?"HARDWARE DONE; pins high impedance":"HARDWARE STOP; pins high impedance"):statusOnly?(ok?"STATUS DONE; pins high impedance":"STATUS STOP; pins high impedance"):(ok?"IDENT DONE; pins high impedance":"IDENT STOP; pins high impedance"));
 }
 void setup() { pinMode(IO,INPUT); pinMode(CLK,INPUT); Serial.begin(115200); }
 void loop() {
@@ -83,6 +83,7 @@ void loop() {
             else if(!overflow && !strcmp(line,"PROBE")) probe();
             else if(!overflow && !strcmp(line,"IDENT")) identify();
             else if(!overflow && !strcmp(line,"STATUS")) identify(true);
+            else if(!overflow && !strcmp(line,"HARDWARE")) identify(true,true);
             else help();
             n=0; overflow=false;
         } else if(n<sizeof(line)-1) line[n++]=char(c);
