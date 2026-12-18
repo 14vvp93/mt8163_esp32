@@ -56,9 +56,22 @@ template<class Bus,class Log> class Diagnostic {
     bool memory(const char* name,uint32_t addr,uint32_t& d) {
         return apWrite("TAR",4,addr) && apRead(name,12,d);
     }
+    bool dmaStatus() {
+        uint32_t clock=0, d=0;
+        if(!memory("RCC_AHB",0x40021014,clock)) return false;
+        // Read-only stage: never touch an active DMA controller.
+        if(!(clock&1)) { log.note("DMA_CLOCK_OFF"); return true; }
+        if(!memory("DMA_STATUS",0x40020000,d)) return false;
+        for(unsigned i=0;i<7;++i) {
+            log.value("DMA_CHANNEL",i+1);
+            if(!memory("DMA_CTRL",0x40020008+20*i,d)) return false;
+            if(!memory("DMA_COUNT",0x4002000c+20*i,d)) return false;
+        }
+        return true;
+    }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0) {
+    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false) {
         select(b,Mode::CLASSIC);
         uint32_t d=0;
         if(!dpRead("DPIDR",0,d) || d!=0x2ba01477) return false;
@@ -85,7 +98,7 @@ public:
         if((d&0x77)!=0x42) { log.note("CSW_CONFIG_REJECTED"); return false; }
         if(!memory("CPUID",0xe000ed00,d)) return false;
         if((d>>24)!=0x41) { log.note("CPUID_NOT_ARM"); return false; }
-        if(statusOnly || hardware || preflight || survey) {
+        if(statusOnly || hardware || preflight || survey || dma) {
             // N32G43x candidate: read the latched option status, not option bytes.
             if(!memory("N32_CANDIDATE_FLASH_OB",0x4002201c,d)) return false;
             if(d&1) log.note("CANDIDATE_OPTION_BYTE_ERROR");
@@ -93,6 +106,7 @@ public:
             log.value("CANDIDATE_RDP2",(d>>31)&1);
             if(!memory("N32_CANDIDATE_FLASH_STS",0x4002200c,d)) return false;
             if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
+            if(dma && (d!=0x31244317 || !dmaStatus())) return false;
             if(survey) {
                 if(d!=0x31244317) return false;
                 if(offset>=0x8000 || (offset&255)) return false;
