@@ -95,4 +95,37 @@ int main() {
     swd::Diagnostic<Wire,Log> parity(q,ql);assert(!parity.run());assert(ql.failure=="DPIDR");
     Wire x;Log xl;x.rd(0x2ba01477);x.wr();x.wr();x.rd(1);
     swd::Diagnostic<Wire,Log> overrun(x,xl);assert(!overrun.run());assert(xl.failure=="OVERRUN_MODE_UNSUPPORTED");
+
+    // DMA status must not write target memory, whether clock is on or off.
+    for(unsigned enabled=0;enabled<2;++enabled) {
+        Wire d; Log dl;
+        d.rd(0x2ba01477);d.wr();d.wr();d.rd(0);d.wr();d.wr();d.rd(0xf0000000);
+        d.wr();d.ap(0x24770011);d.ap(0xe00ff003);d.ap(0);d.wr();d.ap(0x23000042);
+        d.wr();d.ap(0x23000042);
+        std::vector<uint32_t> addresses={0xe000ed00,0x4002201c,0x4002200c,0xe0042000,0x40021014};
+        const uint32_t values[]={0x410fc241,2,0,0x31244317,enabled};
+        for(auto v:values){d.wr();d.ap(v);}
+        if(enabled) {
+            addresses.push_back(0x40020000);d.wr();d.ap(0);
+            for(unsigned i=0;i<7;++i) {
+                addresses.push_back(0x40020008+20*i);d.wr();d.ap(0);
+                addresses.push_back(0x4002000c+20*i);d.wr();d.ap(i);
+            }
+        }
+        d.rd(0xf0000000);
+        swd::Diagnostic<Wire,Log> dma(d,dl);
+        assert(dma.run(true,false,false,false,0,true));
+        assert(d.pos==d.rx.size());
+        assert(dl.failure==(enabled?"":"DMA_CLOCK_OFF"));
+        unsigned k=56+16+56+8;
+        auto dr=[&](bool ap,unsigned a){checkTransaction(d,k,ap,true,a);};
+        auto dw=[&](bool ap,unsigned a,uint32_t v){checkTransaction(d,k,ap,false,a,v);};
+        auto da=[&](unsigned a){dr(true,a);dr(false,12);};
+        dr(false,0);dw(false,0,0x1e);dw(false,8,0);dr(false,4);
+        dw(false,0,0x1e);dw(false,4,0x50000000);dr(false,4);
+        dw(false,8,0xf0);da(12);da(8);da(4);dw(false,8,0);da(0);
+        dw(true,0,0x23000002);da(0);
+        for(auto a:addresses){dw(true,4,a);da(12);}
+        dr(false,4);assert(k==d.tx.size());
+    }
 }
