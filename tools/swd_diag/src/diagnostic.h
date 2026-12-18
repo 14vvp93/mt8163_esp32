@@ -58,10 +58,11 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false) {
+    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0) {
         select(b,Mode::CLASSIC);
         uint32_t d=0;
         if(!dpRead("DPIDR",0,d) || d!=0x2ba01477) return false;
+        if(!dpWrite("ABORT_CLEAR_STICKY",0,0x1e)) return false;
         if(!dpWrite("SELECT",8,0) || !dpRead("CTRL_STAT_INITIAL",4,d)) return false;
         // Stop if unexpected overrun mode (it changes WAIT/FAULT framing).
         if(d&1) { log.note("OVERRUN_MODE_UNSUPPORTED"); return false; }
@@ -94,7 +95,9 @@ public:
             if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
             if(survey) {
                 if(d!=0x31244317) return false;
-                for(uint32_t addr=0x20000000;addr<0x20008000;addr+=4) {
+                if(offset>=0x8000 || (offset&255)) return false;
+                log.value("SRAM_BLOCK_ADDRESS",0x20000000+offset);
+                for(uint32_t addr=0x20000000+offset;addr<0x20000100+offset;addr+=4) {
                     if(!memory("SRAM_WORD",addr,d)) return false;
                 }
             }
