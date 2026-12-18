@@ -56,6 +56,15 @@ template<class Bus,class Log> class Diagnostic {
     bool memory(const char* name,uint32_t addr,uint32_t& d) {
         return apWrite("TAR",4,addr) && apRead(name,12,d);
     }
+    // Only the DMA clock bit may be changed by this diagnostic.
+    bool dmaClockWrite(uint32_t value) {
+        uint32_t current=0;
+        if(!memory("RCC_AHB_BEFORE",0x40021014,current)) return false;
+        if((current^value)&~1u) return false;
+        if(!apWrite("TAR",4,0x40021014) || !op("RCC_DMA_WRITE",true,false,12,value)) return false;
+        uint32_t actual=0;
+        return memory("RCC_AHB_AFTER",0x40021014,actual) && actual==value;
+    }
     bool dmaStatus() {
         uint32_t clock=0, d=0;
         if(!memory("RCC_AHB",0x40021014,clock)) return false;
