@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "swd.h"
+#include "diagnostic.h"
 
 constexpr int IO=8, CLK=10;
 struct GpioBus {
@@ -31,7 +32,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v2 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, HELP"); }
+static void help() { Serial.println("SWD-DIAG v3 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -52,7 +53,23 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v2; both SWD pins high impedance");
+    Serial.println("DONE v3; both SWD pins high impedance");
+}
+struct DiagnosticLog {
+    void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
+    void error(const char* name,swd::Status s) {
+        const char* names[]={"OK","WAIT","FAULT","INVALID_ACK","PARITY"};
+        Serial.printf("ERROR %s %s\n",name,names[unsigned(s)]);
+    }
+    void note(const char* name) { Serial.println(name); }
+};
+static void identify() {
+    GpioBus b{50,true}; DiagnosticLog log;
+    b.begin();
+    swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
+    const bool ok=diagnostic.run();
+    b.stop();
+    Serial.println(ok?"IDENT DONE; pins high impedance":"IDENT STOP; pins high impedance");
 }
 void setup() { pinMode(IO,INPUT); pinMode(CLK,INPUT); Serial.begin(115200); }
 void loop() {
@@ -64,6 +81,7 @@ void loop() {
             line[n]=0;
             if(!overflow && !strcmp(line,"SELF")) self();
             else if(!overflow && !strcmp(line,"PROBE")) probe();
+            else if(!overflow && !strcmp(line,"IDENT")) identify();
             else help();
             n=0; overflow=false;
         } else if(n<sizeof(line)-1) line[n++]=char(c);

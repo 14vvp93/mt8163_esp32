@@ -18,6 +18,8 @@ jobs:
           python-version: '3.11'
       - name: Protocol regression
         run: g++ -std=c++11 -Wall -Wextra -Werror -Itools/swd_diag/src tools/swd_diag/tests/test_swd.cpp -o /tmp/swd-test && /tmp/swd-test
+      - name: Identification regression
+        run: g++ -std=c++11 -Wall -Wextra -Werror -Itools/swd_diag/src tools/swd_diag/tests/test_diag.cpp -o /tmp/swd-ident-test && /tmp/swd-ident-test
       - run: pip install platformio==6.1.18 esptool==4.8.1
       - run: pio run -d tools/swd_diag -e esp32s3
       - name: Merge ESP image
@@ -29,6 +31,6 @@ jobs:
           (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: raise-swd-diag-esp32s3-v2
+          name: raise-swd-diag-esp32s3-v3
           path: artifact/
           if-no-files-found: error
