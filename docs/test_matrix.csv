@@ -1,0 +1,40 @@
+id,priority,bus,parameter,method,reference,minimum,notes
+G01,P0,OFF,hardware identity,Inspect board and module markings and USB,Photo and measured supply,1,Confirm flash actual and RS path
+G02,P0,OFF,passive gate,Verify RS driver disable and module terminator off vehicle,Datasheet and electrical verification,1,Do not attach if unverified
+G03,P0,OFF,USB logger,Flash correct board and exercise connect and start stop,CSV and USB status,1,No vehicle attached
+G04,P0,MS,quiet acquisition,Record 30s then 120s then 5min,CSV loss and status,3,Ignition state recorded
+G05,P0,HS,quiet acquisition,Record 30s then 120s then 5min,CSV loss and status,3,Switch wiring ignition off
+M01,P1,MS,driver door,Open close individually parked,Physical action,5 cycles,433 candidate
+M02,P1,MS,front passenger door,Open close individually parked,Physical action,5 cycles,Other doors closed
+M03,P1,MS,rear left door,Open close individually parked,Physical action,5 cycles,Other doors closed
+M04,P1,MS,rear right door,Open close individually parked,Physical action,5 cycles,Other doors closed
+M05,P1,MS,trunk,Open close individually parked,Physical action,5 cycles,Other doors closed
+M06,P1,MS,parking lights,Off on off parked,Switch and lamp,5 cycles,Separate from low beam
+M07,P1,MS,low beam,Off on off parked,Switch and lamp,5 cycles,Record ignition
+M08,P1,MS,high beam,Off on off parked,Switch and lamp,5 cycles,433 candidate
+M09,P1,MS,left indicator,Off on off parked,Observed lamps,5 cycles,265 candidate phase
+M10,P1,MS,right indicator,Off on off parked,Observed lamps,5 cycles,Timeline
+M11,P1,MS,hazard,Off on off parked,Observed lamps,5 cycles,Timeline
+M12,P1,MS,handbrake,Engaged released stationary secured,Indicator,5 cycles,Level ground safely secured
+M13,P1,MS,ignition,OFF ACC ON parked,Switch and device status,5 cycles,USB capture may outlast vehicle power
+M14,P1,MS,MODE button,Short long release parked,Physical action,5 each,Timeline and ADC possibility
+M15,P1,MS,PREV button,Short long release parked,Physical action,5 each,Timeline
+M16,P1,MS,NEXT button,Short long release parked,Physical action,5 each,Timeline
+M17,P1,MS,HVAC requested temperature,Step settings individually,Control display,3 values plus repeat,Not measured cabin temperature
+M18,P1,MS,HVAC blower,Step fan speed,Control display,3 values plus repeat,Do not change temperature
+M19,P1,MS,HVAC mode,Change airflow mode individually,Control display,5 cycles,Repeat modes
+M20,P1,MS,A/C request,Toggle A/C while parked,Control display,5 cycles,Do not assume actual clutch
+M21,P1,MS,recirculation,Toggle recirculation parked,Control display,5 cycles,One control at a time
+M22,P1,MS,defrost,Toggle defrost parked,Control display,5 cycles,May affect coupled conditions
+M23,P1,MS,ambient temperature,Record natural variation,Stock LCD and thermometer,3 values plus repeat,Allow sensor settling
+H01,P2,HS,coolant,Cold to warm normal operation,Independent temperature reference if available,3 points plus holdout,420 candidate; no formula confirmed without reference
+H02,P2,HS,RPM,Idle and moderate steady plateaus parked,Tachometer,3 points plus holdout,201 candidate; warm engine
+H03,P2,HS,vehicle speed,Normal legal driving with passenger logging,GPS and speedometer,3 points plus holdout,Defer if unavailable; no driver interaction
+H04,P2,HS,accelerator position,Progressive changes parked engine off,Pedal reference positions,3 points plus holdout,No exact percent without reference
+H05,P2,HS,brake switch,Normal pedal press release parked,Physical action,5 cycles,No ABS testing
+H06,P2,HS,voltage,Observe normal supply changes parked,Multimeter,3 points plus holdout,No forced electrical faults
+H07,P2,HS,fuel level,Compare flat parked readings across refills,Gauge and actual refills,3 values plus repeat,Do not infer consumption
+H08,P2,MS,mirrored RPM and coolant,Repeat safe stationary reference runs,Tachometer and temperature reference,3 points plus holdout,Sequential not synchronized
+H09,P2,HS,mirrored body events,Repeat M01 M05 M06 M09 if present,Physical action,5 cycles,Separate HS dataset
+U01,P3,MS,unknown frames,No action and marked actions,CSV and candidate ranks,2 sessions,No guessed meaning
+U02,P3,HS,unknown frames,No action and marked actions,CSV and candidate ranks,2 sessions,No guessed meaning

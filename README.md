@@ -36,6 +36,9 @@ OBD2: MS-CAN H=3, L=11, 125 kbit/s; HS-CAN H=6, L=14, 500 kbit/s; signal ground 
 
 ## Research
 
+[Full research strategy](docs/RESEARCH_STRATEGY.md) and [experiment matrix](docs/test_matrix.csv): passive-first target verification, evidence rules and phased work plan.
+
+
 Prior Raise work is preserved at https://github.com/14vvp93/mt8163_canbus and https://github.com/14vvp93/public_worker. No Raise code or hardware writes are included in this initial passive sniffer.
 
 ## Signal Explorer (experimental desktop research)
