@@ -2,27 +2,23 @@
 import pathlib
 import sys
 
-OLD = "EUB_VENDORD_IFACE_SUBCLASS, EUB_VENDORD_IFACE_PROTOCOL, _stridx"
-NEW = "RAISE_USB_SUBCLASS, RAISE_USB_PROTOCOL, _stridx"
-MARKER = "#define TUD_VENDOR_EUB_DESCRIPTOR("
-CONFIG = """#if CONFIG_DEBUG_PROBE_IFACE_SWD
-#define RAISE_USB_SUBCLASS 0x00
-#define RAISE_USB_PROTOCOL 0x00
+OLD = "#define EUB_VENDORD_IFACE_SUBCLASS  0xFF\n#define EUB_VENDORD_IFACE_PROTOCOL  0x01"
+NEW = """#if CONFIG_DEBUG_PROBE_IFACE_SWD
+#define EUB_VENDORD_IFACE_SUBCLASS  0x00
+#define EUB_VENDORD_IFACE_PROTOCOL  0x00
 #else
-#define RAISE_USB_SUBCLASS EUB_VENDORD_IFACE_SUBCLASS
-#define RAISE_USB_PROTOCOL EUB_VENDORD_IFACE_PROTOCOL
-#endif
-
-"""
+#define EUB_VENDORD_IFACE_SUBCLASS  0xFF
+#define EUB_VENDORD_IFACE_PROTOCOL  0x01
+#endif"""
 EXPECTED = bytes.fromhex("09 04 02 00 02 ff 00 00 05")
 LEGACY = bytes.fromhex("09 04 02 00 02 ff ff 01 05")
 
 def patch(root):
-    path = root / "main" / "main.c"
+    path = root / "main" / "eub_vendord.h"
     text = path.read_text()
-    if text.count(OLD) != 1 or text.count(MARKER) != 1:
+    if text.count(OLD) != 1 or text.count("#include <stddef.h>") != 1:
         raise SystemExit("Unexpected upstream descriptor; refusing patch")
-    path.write_text(text.replace(OLD, NEW).replace(MARKER, CONFIG + MARKER))
+    path.write_text(text.replace(OLD, NEW).replace("#include <stddef.h>", '#include <stddef.h>\n#include "sdkconfig.h"'))
     print("CMSIS-DAP v2 USB subclass/protocol fixed")
 
 def verify(path):
