@@ -5,25 +5,33 @@ constexpr int IO=8, CLK=10;
 struct GpioBus {
     unsigned half;
     bool pullUp;
+    uint64_t preBits=0, postBits=0;
+    unsigned samples=0;
+    GpioBus(unsigned h, bool u):half(h),pullUp(u){}
     void begin() {
         pinMode(IO, INPUT);
-        digitalWrite(CLK, LOW); pinMode(CLK, OUTPUT);
+        digitalWrite(CLK, HIGH); pinMode(CLK, OUTPUT);
     }
     void drive() { digitalWrite(IO,HIGH); pinMode(IO,OUTPUT); }
     void release() { pinMode(IO,pullUp?INPUT_PULLUP:INPUT_PULLDOWN); }
     void write(bool bit) {
-        digitalWrite(IO,bit); delayMicroseconds(half);
-        digitalWrite(CLK,HIGH); delayMicroseconds(half);
-        digitalWrite(CLK,LOW);
+        digitalWrite(CLK,LOW); digitalWrite(IO,bit);
+        delayMicroseconds(half); digitalWrite(CLK,HIGH); delayMicroseconds(half);
     }
     bool read() {
-        delayMicroseconds(half); digitalWrite(CLK,HIGH);
-        delayMicroseconds(half); bool b=digitalRead(IO);
-        digitalWrite(CLK,LOW); return b;
+        digitalWrite(CLK,LOW); delayMicroseconds(half);
+        const bool pre=digitalRead(IO);
+        digitalWrite(CLK,HIGH); delayMicroseconds(half);
+        const bool post=digitalRead(IO);
+        if(samples<64) {
+            preBits|=uint64_t(pre)<<samples;
+            postBits|=uint64_t(post)<<samples;
+        }
+        ++samples; return pre;
     }
-    void stop() { pinMode(IO,INPUT); digitalWrite(CLK,LOW); pinMode(CLK,INPUT); }
+    void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v1 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, HELP"); }
+static void help() { Serial.println("SWD-DIAG v2 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -39,9 +47,12 @@ static void probe() {
         Serial.printf("MODE=%s HALF_US=%u PULL=%s TRN=%u ACK=%u bits=%u%u%u",
             names[m],half,up?"UP":"DOWN",r.turnaround,r.ack,r.ack&1,(r.ack>>1)&1,(r.ack>>2)&1);
         if(r.ack==1) Serial.printf(" DPIDR=0x%08lX PARITY=%s",(unsigned long)r.id,r.parityOk?"OK":"BAD");
+        Serial.printf(" ACK_POST=%u RAW_PRE=%010llX RAW_POST=%010llX N=%u",
+            unsigned((b.postBits>>1)&7), (unsigned long long)b.preBits,
+            (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE; both SWD pins high impedance");
+    Serial.println("DONE v2; both SWD pins high impedance");
 }
 void setup() { pinMode(IO,INPUT); pinMode(CLK,INPUT); Serial.begin(115200); }
 void loop() {

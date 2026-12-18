@@ -13,3 +13,10 @@ with both supplies off connect confirmed common GND, GPIO8 to Raise pad 2,
 GPIO10 to pad 4. Leave pads 1 and 5 disconnected. Power Raise normally, then
 ESP; avoid driving an unpowered target. Send PROBE. Capture all output.
 Do not use a car connection for this test. No physical validation yet.
+
+## v2
+
+Match CMSIS-DAP clock phase (clock ends high, change direction while high,
+then sample after falling edge before rising edge). Print both phase samples
+as raw 38-bit LSB-first streams, with independent post-edge ACK. The earlier
+stable ACK=4 may be a real FAULT or a one-bit phase shift; do not assume either.
