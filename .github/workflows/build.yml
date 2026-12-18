@@ -1,0 +1,31 @@
+name: ESP32-S3 build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Capture model regression
+        run: g++ -std=c++11 -Wall -Wextra -Werror -Isrc tests/capture_test.cpp -o /tmp/capture-test && /tmp/capture-test
+      - run: pip install platformio==6.1.18
+      - run: pio run -e esp32s3
+      - name: Package flash components
+        run: |
+          mkdir artifact
+          cp .pio/build/esp32s3/{firmware,bootloader,partitions}.bin artifact/
+          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin artifact/
+          cp docs/FLASH.md artifact/
+          (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mazda-can-sniffer-esp32s3-4mb
+          path: artifact/
+          if-no-files-found: error

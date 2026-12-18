@@ -1,0 +1,145 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <driver/twai.h>
+#include <esp_timer.h>
+#include <atomic>
+#include "capture.h"
+#include "page.h"
+
+static WebServer server(80);
+static Capture capture;
+static Row rowSnapshot[Capture::ROWS];
+static Frame logSnapshot[Capture::LOG];
+static SemaphoreHandle_t lock;
+static std::atomic<int> requested{0};
+static int active=0; // guarded by lock
+static esp_err_t lastError=ESP_OK;
+static uint32_t missed=0, overrun=0, busErrors=0;
+
+static esp_err_t startCan(int rate) {
+    twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_4,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
+    g.tx_queue_len=0;
+    g.rx_queue_len=256;
+    twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
+    twai_timing_config_t t500=TWAI_TIMING_CONFIG_500KBITS();
+    twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
+    esp_err_t e=twai_driver_install(&g,rate==125?&t125:&t500,&f);
+    if(e!=ESP_OK) return e;
+    e=twai_start();
+    if(e!=ESP_OK) twai_driver_uninstall();
+    return e;
+}
+static void canTask(void *) {
+    int running=0, attempted=0;
+    uint64_t nextStatus=0;
+    for(;;) {
+        int desired=requested.load();
+        if(desired!=attempted) {
+            esp_err_t e=ESP_OK;
+            if(running) {
+                e=twai_stop();
+                if(e==ESP_OK) e=twai_driver_uninstall();
+                running=0;
+            }
+            attempted=desired;
+            if(e==ESP_OK && desired) {
+                e=startCan(desired);
+                if(e==ESP_OK) running=desired;
+            }
+            xSemaphoreTake(lock,portMAX_DELAY);
+            active=running; lastError=e;
+            if(running) {capture.clear();missed=overrun=busErrors=0;}
+            xSemaphoreGive(lock);
+        }
+        if(!running) {vTaskDelay(pdMS_TO_TICKS(20));continue;}
+        twai_message_t msg{};
+        if(twai_receive(&msg,pdMS_TO_TICKS(10))==ESP_OK) {
+            Frame f{};
+            f.us=esp_timer_get_time(); f.id=msg.identifier;
+            f.flags=(msg.extd?1:0)|(msg.rtr?2:0);
+            f.dlc=msg.data_length_code;
+            if(f.dlc>8) f.dlc=8;
+            if(!msg.rtr) memcpy(f.data,msg.data,f.dlc);
+            xSemaphoreTake(lock,portMAX_DELAY);
+            capture.add(f);
+            xSemaphoreGive(lock);
+        }
+        const uint64_t now=esp_timer_get_time();
+        if(now>=nextStatus) {
+            nextStatus=now+250000;
+            twai_status_info_t s{};
+            if(twai_get_status_info(&s)==ESP_OK) {
+                xSemaphoreTake(lock,portMAX_DELAY);
+                missed=s.rx_missed_count;overrun=s.rx_overrun_count;busErrors=s.bus_error_count;
+                xSemaphoreGive(lock);
+            }
+        }
+    }
+}
+static void hexData(char *out,const Frame &f) {
+    const char *hex="0123456789ABCDEF";
+    unsigned n=(f.flags&2)?0:f.dlc;
+    for(unsigned i=0;i<n;++i){out[2*i]=hex[f.data[i]>>4];out[2*i+1]=hex[f.data[i]&15];}
+    out[2*n]=0;
+}
+static void status() {
+    xSemaphoreTake(lock,portMAX_DELAY);
+    size_t n=capture.rowCount,logs=capture.logCount;
+    memcpy(rowSnapshot,capture.rows,n*sizeof(Row));
+    for(size_t i=0;i<n;++i) capture.rows[i].changed=0;
+    uint64_t received=capture.received, overwritten=capture.overwritten,untracked=capture.untracked;
+    int speed=active,e=lastError;
+    uint32_t m=missed,o=overrun,b=busErrors;
+    xSemaphoreGive(lock);
+    String json; json.reserve(44000);
+    char buf[320];
+    snprintf(buf,sizeof(buf),"{\"active\":%d,\"requested\":%d,\"error\":%d,\"received\":%llu,\"logged\":%u,\"overwritten\":%llu,\"untracked\":%llu,\"missed\":%u,\"overrun\":%u,\"busErrors\":%u,\"rows\":[",speed,requested.load(),e,(unsigned long long)received,(unsigned)logs,(unsigned long long)overwritten,(unsigned long long)untracked,(unsigned)m,(unsigned)o,(unsigned)b);
+    json+=buf;
+    for(size_t i=0;i<n;++i){
+        const Row &r=rowSnapshot[i];char data[17];hexData(data,r.frame);
+        snprintf(buf,sizeof(buf),"%s{\"id\":%u,\"flags\":%u,\"dlc\":%u,\"data\":\"%s\",\"count\":%u,\"period\":%u,\"changed\":%u}",i?",":"",(unsigned)r.frame.id,r.frame.flags,r.frame.dlc,data,(unsigned)r.count,(unsigned)r.period,r.changed);
+        json+=buf;
+    }
+    json+="]}";
+    server.send(200,"application/json",json);
+}
+static void csv() {
+    xSemaphoreTake(lock,portMAX_DELAY);
+    size_t n=capture.logCount;
+    capture.copyLog(logSnapshot);
+    xSemaphoreGive(lock);
+    server.sendHeader("Content-Disposition","attachment; filename=can-capture.csv");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200,"text/csv","");
+    server.sendContent("timestamp_us,id_hex,extended,rtr,dlc,data_hex\r\n");
+    char buf[100],data[17];
+    String chunk;chunk.reserve(1500);
+    for(size_t i=0;i<n;++i){
+        const Frame &f=logSnapshot[i];hexData(data,f);
+        snprintf(buf,sizeof(buf),"%llu,%lX,%u,%u,%u,%s\r\n",(unsigned long long)f.us,(unsigned long)f.id,f.flags&1,!!(f.flags&2),f.dlc,data);
+        chunk+=buf;
+        if(chunk.length()>1000){server.sendContent(chunk);chunk="";}
+    }
+    if(chunk.length()) server.sendContent(chunk);
+    server.sendContent("");
+}
+void setup() {
+    Serial.begin(115200);
+    lock=xSemaphoreCreateMutex();
+    if(!lock) return;
+    if(xTaskCreate(canTask,"can-rx",4096,nullptr,3,nullptr)!=pdPASS) return;
+    WiFi.mode(WIFI_AP);
+    if(!WiFi.softAP("Mazda-CAN","mazda-sniffer")) return;
+    server.on("/",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
+    server.on("/api/status",HTTP_GET,status);
+    server.on("/api/mode",HTTP_POST,[]{
+        String mode=server.arg("rate");
+        if(mode!="0"&&mode!="125"&&mode!="500"){server.send(400,"text/plain","Invalid rate");return;}
+        requested.store(mode.toInt());
+        server.send(202,"text/plain","Mode requested");
+    });
+    server.on("/api/csv",HTTP_GET,csv);
+    server.begin();
+}
+void loop() {server.handleClient();delay(2);}
