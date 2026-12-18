@@ -37,3 +37,11 @@ OBD2: MS-CAN H=3, L=11, 125 kbit/s; HS-CAN H=6, L=14, 500 kbit/s; signal ground 
 ## Research
 
 Prior Raise work is preserved at https://github.com/14vvp93/mt8163_canbus and https://github.com/14vvp93/public_worker. No Raise code or hardware writes are included in this initial passive sniffer.
+
+## Signal Explorer (experimental desktop research)
+
+Open Signal Explorer in the desktop logger after connecting and starting CAN.
+- Known candidates: live decoded hypotheses from [BK raw signals](https://github.com/14vvp93/mt8163_canbus/blob/HEAD/docs/research/can/N12_BK_RAW_SIGNALS.md), [telemetry cross-check](https://github.com/14vvp93/mt8163_canbus/blob/HEAD/docs/research/can/RAISE_MS_CAN_TELEMETRY_CROSSCHECK.md) and [public capture audit](https://github.com/14vvp93/mt8163_canbus/blob/HEAD/docs/research/can/RAISE_BK_FULL_PUBLIC_CAPTURE_AUDIT.md). Candidate 201 RPM/speed, 420 coolant, 433 door-related bit and MS 265 left indicator. No physical mapping is marked confirmed on target 2007 ZJ.
+- All CAN frames: latest payloads by bus/ID/format/DLC, hidden after three seconds without updates.
+- Changed stable bits: enter an action label, capture baseline (hold state still until done), perform the action, then capture new state. Each window is two seconds of device receive timestamps; only overlapping frame types with at least three samples in each window participate. Stable bits that flip are candidates, including unknown IDs. This does not detect transient events reliably, nor establish quantitative formulas. Repeat inverse action and independently validate. Live raw values and CSV still support investigating numerical signals.
+- Select a candidate and Save selected observation; the action and physical bit are recorded as a local human observation in CSV, not silently promoted to a verified global map. The desktop viewer shows up to 1000 bit candidates. Baseline is invalidated on observed sequence gaps, reset, bus change and changed loss counters. Windows may be delayed by USB backlog; no claim of exact action synchronization. No new CAN transmission.

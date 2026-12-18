@@ -9,6 +9,8 @@ from tkinter import ttk, filedialog, messagebox
 import serial
 from serial.tools import list_ports
 from logger_protocol import HEADER, decode
+from signal_explorer import ExplorerModel
+from explorer_ui import ExplorerView
 
 def utc():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
@@ -26,8 +28,9 @@ class Logger:
         self.stats = tk.StringVar(value="Frames: 0")
         self.path = tk.StringVar(value="Select a CSV file when connecting.")
         self.stopping = False
+        self.explorer = None
         root.title("Mazda CAN Logger")
-        root.geometry("560x345")
+        root.geometry("560x390")
         root.minsize(510, 320)
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill="both", expand=True)
@@ -55,9 +58,15 @@ class Logger:
         self.mark_button.grid(row=5, column=2)
         ttk.Label(frame, textvariable=self.state, wraplength=490).grid(row=6, column=0, columnspan=3, sticky="w")
         ttk.Label(frame, textvariable=self.stats, wraplength=490).grid(row=7, column=0, columnspan=3, sticky="w", pady=8)
+        ttk.Button(frame, text="Signal Explorer", command=self.open_explorer).grid(row=8,column=0,columnspan=3,sticky="ew",pady=5)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
         root.after(100, self.poll)
+
+    def open_explorer(self):
+        if self.explorer is None:
+            self.explorer = ExplorerView(self.root,self.send)
+        self.explorer.show()
 
     def refresh(self):
         ports = [p.device for p in list_ports.comports()]
@@ -86,6 +95,8 @@ class Logger:
         self.connect_button.configure(text="Disconnect")
         self.state.set("Connecting; waiting for USB protocol…")
         self.stats.set("Frames: 0")
+        if self.explorer:
+            self.explorer.invalidate("Connect, then start CAN.")
         self.thread = threading.Thread(target=self.worker, args=(self.port.get(), path), daemon=True)
         self.thread.start()
 
@@ -122,11 +133,20 @@ class Logger:
                     self.controls(not self.stopping)
                 elif kind == "stats":
                     self.stats.set(data)
+                elif kind == "explorer_snapshot" and self.explorer:
+                    self.explorer.update(data)
+                elif kind == "explorer_result" and self.explorer:
+                    self.explorer.result(data)
+                elif kind == "explorer_invalid" and self.explorer:
+                    self.explorer.invalidate(data)
                 elif kind == "done":
                     self.thread = None
                     self.controls(False)
                     self.connect_button.configure(text="Connect and save CSV")
                     self.state.set(data)
+                    if self.explorer:
+                        self.explorer.invalidate("Disconnected; start a new baseline after reconnect.")
+                        self.explorer.update(([],[]))
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -143,6 +163,12 @@ class Logger:
         deadline = 0
         last_report = time.monotonic()
         ready = False
+        explorer=ExplorerModel()
+        last_snapshot=0
+        def invalidate(reason):
+            if explorer.window is not None or explorer.baseline is not None:
+                self.events.put(("explorer_invalid",reason))
+            explorer.invalidate()
         try:
             with open(path, "w", newline="", encoding="utf-8") as file, serial.Serial(
                     port, 115200, timeout=.1, write_timeout=1) as device:
@@ -158,12 +184,24 @@ class Logger:
                         if command == "DISCONNECT":
                             device.write(b"STOP\n")
                             closing, deadline = True, time.monotonic()+4
+                        elif command in ("BASELINE","COMPARE"):
+                            error=explorer.begin(command.lower())
+                            message=error or ("Collecting 2 seconds of device-time data. Keep the state unchanged.")
+                            self.events.put(("explorer_result",("message",message)) if error else ("explorer_invalid",message))
+                            if not error:
+                                event("explorer_"+command.lower(),note or "")
+                        elif command == "OBSERVATION":
+                            event("observation",note or "")
+                            file.flush()
+                            self.events.put(("explorer_result",("message","Observation saved to CSV.")))
                         elif command == "MARK":
                             token += 1
                             notes[token] = note
                             device.write(f"MARK {token}\n".encode())
                             event("marker_requested", note)
                         else:
+                            if command.startswith("START") or command == "STOP":
+                                invalidate("CAN session changed; take a new baseline.")
                             device.write((command+"\n").encode())
                             event("command", command)
                     buffer.extend(device.read(min(65536, max(1, device.in_waiting))))
@@ -174,6 +212,7 @@ class Logger:
                             row = decode(raw.decode("ascii"), utc(), notes)
                         except (ValueError, UnicodeError):
                             bad += 1
+                            invalidate("Invalid USB record; take a new baseline.")
                             continue
                         writer.writerow(row)
                         if row["kind"] == "frame":
@@ -181,13 +220,27 @@ class Logger:
                             if previous is not None:
                                 if us < previous_us:
                                     event("warning", "Device timestamp reset; new capture segment")
+                                    invalidate("Device reset; take a new baseline.")
+                                    explorer.latest.clear()
                                 else:
                                     delta = (seq-previous) & 0xffffffff
                                     if 1 < delta < 0x80000000:
                                         gaps += delta-1
+                                        invalidate("USB sequence gap; take a new baseline.")
                             previous, previous_us = seq, us
                             frames += 1
+                            match=explorer.frame(row)
+                            if match:
+                                self.events.put(("explorer_result",match))
+                                if match[0]=="compare":
+                                    event("explorer_result",f"{len(match[1])} stable-bit candidates; raw frames preserved")
+                                else:
+                                    event("explorer_result",match[1])
                         if row["kind"] == "status":
+                            old_rate,old_loss=explorer.rate,explorer.loss
+                            explorer.status(row)
+                            if old_rate!=explorer.rate or (old_loss is not None and old_loss!=explorer.loss):
+                                self.events.put(("explorer_invalid","Bus or loss counters changed; take a new baseline."))
                             if not ready:
                                 ready = True
                                 self.events.put(("ready", None))
@@ -202,6 +255,11 @@ class Logger:
                         buffer.clear()
                         bad += 1
                     now = time.monotonic()
+                    if explorer.window is not None and now>=explorer.deadline:
+                        invalidate("Not enough CAN traffic to complete window; retry.")
+                    if now-last_snapshot>=1:
+                        self.events.put(("explorer_snapshot",explorer.snapshot()))
+                        last_snapshot=now
                     if not ready and now >= handshake:
                         raise RuntimeError("No compatible firmware response; check port and firmware.")
                     if closing and now >= deadline:
