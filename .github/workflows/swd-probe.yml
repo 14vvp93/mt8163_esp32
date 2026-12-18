@@ -29,6 +29,7 @@ jobs:
           source /opt/esp/idf/export.sh
           mkdir -p artifact
           cp tools/swd_probe/sdkconfig.defaults upstream/sdkconfig.raise.defaults
+          python tools/swd_probe/fix_usb_descriptor.py upstream
           cd upstream
           git config --global --add safe.directory "$PWD"
           idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.raise.defaults" set-target esp32s3
@@ -36,16 +37,17 @@ jobs:
           for expected in CONFIG_DEBUG_PROBE_IFACE_SWD=y CONFIG_DEBUG_PROBE_GPIO_TMS=8 CONFIG_DEBUG_PROBE_GPIO_TCK=10 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y; do
             grep -Fx "$expected" sdkconfig
           done
+          python ../tools/swd_probe/fix_usb_descriptor.py --verify build/bridge.bin
           idf.py merge-bin -o "$GITHUB_WORKSPACE/artifact/raise-swd-esp32s3.bin" -f raw
           cp LICENSE "$GITHUB_WORKSPACE/artifact/UPSTREAM-LICENSE"
           git rev-parse HEAD > "$GITHUB_WORKSPACE/artifact/UPSTREAM-COMMIT.txt"
           idf.py --version > "$GITHUB_WORKSPACE/artifact/IDF-VERSION.txt"
           cd "$GITHUB_WORKSPACE"
-          cp tools/swd_probe/README.md artifact/
+          cp tools/swd_probe/README.md tools/swd_probe/fix_usb_descriptor.py artifact/
           cp upstream/sdkconfig artifact/
           (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: raise-swd-esp32s3-4mb
+          name: raise-swd-esp32s3-4mb-v2
           path: artifact/
           if-no-files-found: error

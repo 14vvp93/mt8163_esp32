@@ -8,7 +8,7 @@ the first session is for identification only, with no target flash commands.
 ## Flash the ESP only
 
 1. Disconnect the Raise and SN65HVD230 completely.
-2. Download the `raise-swd-esp32s3-4mb` GitHub Actions artifact.
+2. Download the `raise-swd-esp32s3-4mb-v2` GitHub Actions artifact.
 3. Confirm the ESP has at least 4 MB of flash. Put it in ROM download mode
    (hold BOOT, tap RESET, release BOOT).
 4. Flash `raise-swd-esp32s3.bin` to the ESP32-S3 at address `0x0`. This is a
@@ -44,3 +44,10 @@ the result. A verified backup and recovery path are required before generating
 an installable Raise firmware. No Raise write image is included.
 
 Upstream: https://github.com/espressif/esp-usb-bridge
+
+## USB compatibility revision
+
+The original bridge reused its JTAG subclass/protocol (FF/01) in SWD mode. This
+causes strict CMSIS-DAP v2 discovery to reject the interface even when Windows
+lists it. The build patches the SWD descriptor to 00/00 and confirms the
+resulting descriptor bytes in the application binary. JTAG mode is unchanged.
