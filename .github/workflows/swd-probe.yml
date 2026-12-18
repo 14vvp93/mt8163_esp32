@@ -1,0 +1,51 @@
+name: Raise SWD probe (ESP32-S3)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/swd-probe.yml'
+      - 'tools/swd_probe/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: espressif/esp-usb-bridge
+          ref: 09a160432555ba936a47a1b32ca7fbf17922d709
+          path: upstream
+          persist-credentials: false
+      - name: Build ESP32-S3 CMSIS-DAP
+        run: |
+          set -euo pipefail
+          source /opt/esp/idf/export.sh
+          mkdir -p artifact
+          cp tools/swd_probe/sdkconfig.defaults upstream/sdkconfig.raise.defaults
+          cd upstream
+          git config --global --add safe.directory "$PWD"
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.raise.defaults" set-target esp32s3
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.raise.defaults" build
+          for expected in CONFIG_DEBUG_PROBE_IFACE_SWD=y CONFIG_DEBUG_PROBE_GPIO_TMS=8 CONFIG_DEBUG_PROBE_GPIO_TCK=10 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y; do
+            grep -Fx "$expected" sdkconfig
+          done
+          idf.py merge-bin -o "$GITHUB_WORKSPACE/artifact/raise-swd-esp32s3.bin" -f raw
+          cp LICENSE "$GITHUB_WORKSPACE/artifact/UPSTREAM-LICENSE"
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/artifact/UPSTREAM-COMMIT.txt"
+          idf.py --version > "$GITHUB_WORKSPACE/artifact/IDF-VERSION.txt"
+          cd "$GITHUB_WORKSPACE"
+          cp tools/swd_probe/README.md artifact/
+          cp upstream/sdkconfig artifact/
+          (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raise-swd-esp32s3-4mb
+          path: artifact/
+          if-no-files-found: error
