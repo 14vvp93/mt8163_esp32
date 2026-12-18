@@ -47,7 +47,7 @@ int main() {
     assert(swd::request(false,false,8)==0xb1);
     assert(swd::request(true,true,12)==0x9f);
     Wire b; Log l;
-    b.rd(0x2ba01477);b.wr();b.rd(0);b.wr();b.wr();b.rd(0xf0000000);
+    b.rd(0x2ba01477);b.wr();b.wr();b.rd(0);b.wr();b.wr();b.rd(0xf0000000);
     b.wr();b.ap(0x24770011);b.ap(0xe00ff003);b.ap(0);b.wr();b.ap(0x23000042);
     b.wr();b.ap(0x23000042);
     const uint32_t addr[]={0xe000ed00,0x08000000,0x08000004,0x08002800,0x08002804};
@@ -58,13 +58,13 @@ int main() {
     auto rd=[&](bool ap,unsigned a){checkTransaction(b,p,ap,true,a);};
     auto wr=[&](bool ap,unsigned a,uint32_t d){checkTransaction(b,p,ap,false,a,d);};
     auto apr=[&](unsigned a){rd(true,a);rd(false,12);};
-    rd(false,0);wr(false,8,0);rd(false,4);wr(false,0,0x1e);wr(false,4,0x50000000);rd(false,4);
+    rd(false,0);wr(false,0,0x1e);wr(false,8,0);rd(false,4);wr(false,0,0x1e);wr(false,4,0x50000000);rd(false,4);
     wr(false,8,0xf0);apr(12);apr(8);apr(4);wr(false,8,0);apr(0);
     wr(true,0,0x23000002);apr(0);
     for(auto a:addr){wr(true,4,a);apr(12);}
     rd(false,4);assert(p==b.tx.size());
     Wire st; Log sl;
-    st.rd(0x2ba01477);st.wr();st.rd(0x20);st.wr();st.wr();st.rd(0xf0000000);
+    st.rd(0x2ba01477);st.wr();st.wr();st.rd(0x20);st.wr();st.wr();st.rd(0xf0000000);
     st.wr();st.ap(0x24770011);st.ap(0xe00ff003);st.ap(0);st.wr();st.ap(0x23000040);
     st.wr();st.ap(0x23000042);
     const uint32_t statusAddr[]={0xe000ed00,0x4002201c,0x4002200c,0xe0042000};
@@ -82,17 +82,17 @@ int main() {
     auto sr=[&](bool ap,unsigned a){checkTransaction(st,p,ap,true,a);};
     auto sw=[&](bool ap,unsigned a,uint32_t d){checkTransaction(st,p,ap,false,a,d);};
     auto sa=[&](unsigned a){sr(true,a);sr(false,12);};
-    sr(false,0);sw(false,8,0);sr(false,4);sw(false,0,0x1e);sw(false,4,0x50000000);sr(false,4);
+    sr(false,0);sw(false,0,0x1e);sw(false,8,0);sr(false,4);sw(false,0,0x1e);sw(false,4,0x50000000);sr(false,4);
     sw(false,8,0xf0);sa(12);sa(8);sa(4);sw(false,8,0);sa(0);
     sw(true,0,0x23000002);sa(0);
     for(auto a:statusAddr){sw(true,4,a);sa(12);}
     sr(false,4);assert(p==st.tx.size());
-    Wire f;Log fl;f.rd(0x2ba01477);f.wr();f.rd(0);f.reply(4,false);
+    Wire f;Log fl;f.rd(0x2ba01477);f.wr();f.wr();f.rd(0);f.reply(4,false);
     swd::Diagnostic<Wire,Log> fail(f,fl);assert(!fail.run());assert(fl.failure=="ABORT_CLEAR_STICKY");assert(f.pos==f.rx.size());
     Wire w;Log wl;for(unsigned i=0;i<16;++i)w.reply(2,true);
     swd::Diagnostic<Wire,Log> wait(w,wl);assert(!wait.run());assert(w.pos==w.rx.size());assert(wl.failure=="DPIDR");
     Wire q;Log ql;q.reply(1,true,0x2ba01477,true);
     swd::Diagnostic<Wire,Log> parity(q,ql);assert(!parity.run());assert(ql.failure=="DPIDR");
-    Wire x;Log xl;x.rd(0x2ba01477);x.wr();x.rd(1);
+    Wire x;Log xl;x.rd(0x2ba01477);x.wr();x.wr();x.rd(1);
     swd::Diagnostic<Wire,Log> overrun(x,xl);assert(!overrun.run());assert(xl.failure=="OVERRUN_MODE_UNSUPPORTED");
 }
