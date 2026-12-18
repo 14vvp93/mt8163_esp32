@@ -1,14 +1,28 @@
 # Mazda CAN Sniffer
 
-ESP32-S3 Super Mini + SN65HVD230, Mazda 3 BK. Initial v0.1 firmware; 4 MiB provisional flash profile. Hardware not yet tested.
+ESP32-S3 Super Mini + SN65HVD230, Mazda 3 BK. v0.2 firmware; 4 MiB provisional flash profile. Hardware not yet tested.
 
 ## Features
 
 - Local Wi-Fi access point `Mazda-CAN` (password `mazda-sniffer`), web UI at http://192.168.4.1; no Internet required.
 - Start/stop passive TWAI reception, 125/500 kbit/s selection (physical bus must match).
 - ID/DLC/data/count/last-interval frequency, changed bytes since previous snapshot, ID filter.
-- Latest 1024 frames in a RAM ring, CSV export; explicitly reports overwritten frames, ID table overflow and TWAI missed/overrun counters. No SD card, continuous unlimited log, exact bus timestamp, interpretation of physical quantities or CAN TX.
+- Latest 1024 frames in a RAM ring, CSV export; explicitly reports overwritten frames, ID table overflow and TWAI missed/overrun counters. No SD card, unlimited on-device log, exact bus timestamp, interpretation of physical quantities or CAN TX.
 - Starts stopped. Dedicated RX task, fixed storage, no transmit queue or transmit API. Switching to a new running mode resets capture. Stop retains capture; switch physical wiring with ignition off.
+
+## USB recording on Windows
+
+Download both workflow artifacts: firmware and `mazda-can-windows-logger`. Extract and launch MazdaCANLogger.exe (no Python installation needed for the packaged executable). Source mode: install tools/requirements.txt and run tools/can_logger.py with Python 3.11.
+
+1. Connect ESP32 via its native USB data port. Close any serial monitor.
+2. Select the COM port, click Connect and save CSV, choose a file.
+3. Select 125/500 for the actual physical bus and click Start CAN. Wi-Fi UI remains available; do not change bus independently during a test.
+4. Enter action labels and click Mark just before/after each test. The GUI stores both the requested marker and the device-timed acknowledgement.
+5. Stop CAN, wait for the status to show 0, then Disconnect. Wait for confirmation before unplugging.
+
+The USB recorder is disk-limited, not limited to the 1024-frame web snapshot. Capture records contain device receive timestamp (microseconds since boot), sequence, bitrate, ID, format, DLC, hex and periodic loss/status records. The USB task uses a 1024-frame nonblocking queue. USB loss is conservative for partial writes, sequence gaps show missing received frames, and TWAI missed/overrun counters track hardware/driver loss. The device may restart or lose USB; retain status and marker rows and check for gaps. Status counters are snapshots, not exact per-frame timestamps, and TWAI counters reset at each new active mode. Marker acknowledgements are device command-processing timestamps, not a measurement of the physical action. No throughput or board-level test has been performed yet. GUI is not intended for driving. Use a stationary car or an independent passenger operating the computer.
+
+CSV columns are documented by their headers. Rows can appear out of device-time order due to the USB queue; sort by device_us within each boot if needed. Host timestamps are receipt time, not bus time. Firmware logs only classic CAN. No vehicle transmission commands are supported.
 
 ## Build / first flash
 

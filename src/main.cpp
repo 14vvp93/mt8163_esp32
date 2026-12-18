@@ -16,6 +16,11 @@ static std::atomic<int> requested{0};
 static int active=0; // guarded by lock
 static esp_err_t lastError=ESP_OK;
 static uint32_t missed=0, overrun=0, busErrors=0;
+struct UsbFrame { Frame frame; uint32_t seq; uint16_t rate; };
+static QueueHandle_t usbQueue;
+static std::atomic<bool> usbLogging{false};
+static std::atomic<uint32_t> usbDropped{0}, sequence{0};
+
 
 static esp_err_t startCan(int rate) {
     twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_4,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
@@ -64,6 +69,11 @@ static void canTask(void *) {
             xSemaphoreTake(lock,portMAX_DELAY);
             capture.add(f);
             xSemaphoreGive(lock);
+            uint32_t seq=++sequence;
+            if(usbLogging.load()) {
+                UsbFrame item{f,seq,static_cast<uint16_t>(running)};
+                if(xQueueSend(usbQueue,&item,0)!=pdPASS) ++usbDropped;
+            }
         }
         const uint64_t now=esp_timer_get_time();
         if(now>=nextStatus) {
@@ -82,6 +92,76 @@ static void hexData(char *out,const Frame &f) {
     unsigned n=(f.flags&2)?0:f.dlc;
     for(unsigned i=0;i<n;++i){out[2*i]=hex[f.data[i]>>4];out[2*i+1]=hex[f.data[i]&15];}
     out[2*n]=0;
+}
+// Only this task writes USB. Slow/disconnected hosts cannot block CAN reception.
+// The queue is bounded and every rejected frame increments the loss counter.
+static void usbTask(void *) {
+    char command[40]{}, line[160], data[17], batch[2048];
+    size_t used=0, cmdLen=0;
+    bool discard=false;
+    uint64_t nextStatus=0;
+    for(;;) {
+        while(Serial.available()) {
+            int c=Serial.read();
+            if(c=='\r') continue;
+            if(c=='\n') {
+                command[cmdLen]=0;
+                if(!discard) {
+                    if(!strcmp(command,"LOG")) {usbLogging.store(true);nextStatus=0;}
+                    else if(!strcmp(command,"END")) {usbLogging.store(false);}
+                    else if(usbLogging.load()) {
+                        if(!strcmp(command,"START 125")) requested.store(125);
+                        else if(!strcmp(command,"START 500")) requested.store(500);
+                        else if(!strcmp(command,"STOP")) requested.store(0);
+                        else if(!strncmp(command,"MARK ",5)) {
+                            char *end=nullptr;
+                            unsigned long token=strtoul(command+5,&end,10);
+                            if(end!=command+5 && *end==0) {
+                                int n=snprintf(line,sizeof(line),"M,%llu,%lu\n",(unsigned long long)esp_timer_get_time(),token);
+                                Serial.write((const uint8_t*)line,n);
+                            }
+                        }
+                    }
+                }
+                cmdLen=0;discard=false;
+            } else if(c>=32 && c<=126 && cmdLen<sizeof(command)-1) command[cmdLen++]=c;
+            else discard=true;
+        }
+        if(!usbLogging.load()) {
+            UsbFrame unused;
+            while(xQueueReceive(usbQueue,&unused,0)==pdPASS){}
+            vTaskDelay(pdMS_TO_TICKS(10));continue;
+        }
+        used=0;
+        UsbFrame item;
+        unsigned packed=0;
+        while(used<sizeof(batch)-sizeof(line) && xQueueReceive(usbQueue,&item,0)==pdPASS) {
+            const Frame &f=item.frame;hexData(data,f);
+            int n=snprintf(line,sizeof(line),"F,%llu,%lu,%u,%lX,%u,%u,%s\n",
+                (unsigned long long)f.us,(unsigned long)item.seq,item.rate,(unsigned long)f.id,f.flags,f.dlc,data);
+            memcpy(batch+used,line,n);used+=n;++packed;
+        }
+        if(used && Serial.write((const uint8_t*)batch,used)!=used) {
+            // Conservative: a partial batch may contain valid lines. Sequence gaps are exact.
+            usbDropped.fetch_add(packed);
+            Serial.write((uint8_t)'\n');
+        }
+        uint64_t now=esp_timer_get_time();
+        if(now>=nextStatus) {
+            nextStatus=now+1000000;
+            xSemaphoreTake(lock,portMAX_DELAY);
+            int rate=active,err=lastError;
+            uint32_t m=missed,o=overrun,b=busErrors;
+            xSemaphoreGive(lock);
+            int n=snprintf(line,sizeof(line),"S,%llu,%lu,%d,%lu,%lu,%lu,%lu,%d,%u\n",
+                (unsigned long long)now,(unsigned long)sequence.load(),rate,
+                (unsigned long)usbDropped.load(),(unsigned long)m,(unsigned long)o,
+                (unsigned long)b,err,(unsigned)uxQueueMessagesWaiting(usbQueue));
+            Serial.write((const uint8_t*)line,n);
+        }
+        if(!used) vTaskDelay(pdMS_TO_TICKS(2));
+        else vTaskDelay(1);
+    }
 }
 static void status() {
     xSemaphoreTake(lock,portMAX_DELAY);
@@ -126,8 +206,11 @@ static void csv() {
 }
 void setup() {
     Serial.begin(115200);
+    Serial.setTxTimeoutMs(20);
     lock=xSemaphoreCreateMutex();
-    if(!lock) return;
+    usbQueue=xQueueCreate(1024,sizeof(UsbFrame));
+    if(!lock || !usbQueue) return;
+    if(xTaskCreate(usbTask,"usb-log",4096,nullptr,2,nullptr)!=pdPASS) return;
     if(xTaskCreate(canTask,"can-rx",4096,nullptr,3,nullptr)!=pdPASS) return;
     WiFi.mode(WIFI_AP);
     if(!WiFi.softAP("Mazda-CAN","mazda-sniffer")) return;
