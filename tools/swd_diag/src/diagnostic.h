@@ -95,7 +95,20 @@ public:
             if(preflight) {
                 if(d!=0x31244317) return false;
                 if(!memory("RCC_AHB",0x40021014,d)) return false;
-                if(!memory("DMA_STATUS",0x40020000,d)) return false;
+                const bool dmaClock = d & 1;
+                log.value("DMA_CLOCK_ENABLED",dmaClock);
+                if(dmaClock) {
+                    if(!memory("DMA_STATUS",0x40020000,d)) return false;
+                } else log.note("DMA_CLOCK_OFF_REGISTERS_UNVERIFIED");
+                for(uint32_t addr=0x20000014;addr<=0x20000024;addr+=4) {
+                    log.value("VERSION_ADDRESS",addr);
+                    if(!memory("VERSION_WORD",addr,d)) return false;
+                }
+                for(uint32_t addr=0x20004000;addr<0x20008000;addr+=0x400) {
+                    log.value("SAMPLE_ADDRESS",addr);
+                    if(!memory("SAMPLE_WORD",addr,d)) return false;
+                }
+                log.note("SRAM_SAMPLES_DO_NOT_PROVE_UNUSED_MEMORY");
                 if(!memory("VTOR",0xe000ed08,d)) return false;
                 if(!memory("SRAM_FIRST",0x20000000,d)) return false;
                 if(!memory("SRAM_LAST",0x20007ffc,d)) return false;
