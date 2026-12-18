@@ -58,7 +58,7 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false) {
+    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false) {
         select(b,Mode::CLASSIC);
         uint32_t d=0;
         if(!dpRead("DPIDR",0,d) || d!=0x2ba01477) return false;
@@ -84,7 +84,7 @@ public:
         if((d&0x77)!=0x42) { log.note("CSW_CONFIG_REJECTED"); return false; }
         if(!memory("CPUID",0xe000ed00,d)) return false;
         if((d>>24)!=0x41) { log.note("CPUID_NOT_ARM"); return false; }
-        if(statusOnly || hardware || preflight) {
+        if(statusOnly || hardware || preflight || survey) {
             // N32G43x candidate: read the latched option status, not option bytes.
             if(!memory("N32_CANDIDATE_FLASH_OB",0x4002201c,d)) return false;
             if(d&1) log.note("CANDIDATE_OPTION_BYTE_ERROR");
@@ -92,6 +92,12 @@ public:
             log.value("CANDIDATE_RDP2",(d>>31)&1);
             if(!memory("N32_CANDIDATE_FLASH_STS",0x4002200c,d)) return false;
             if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
+            if(survey) {
+                if(d!=0x31244317) return false;
+                for(uint32_t addr=0x20000000;addr<0x20008000;addr+=4) {
+                    if(!memory("SRAM_WORD",addr,d)) return false;
+                }
+            }
             if(preflight) {
                 if(d!=0x31244317) return false;
                 if(!memory("RCC_AHB",0x40021014,d)) return false;
