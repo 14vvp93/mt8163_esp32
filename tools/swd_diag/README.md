@@ -163,3 +163,6 @@ destructive stage is used; decide re-protection separately.
 This is a software/model qualification only. Actual flash erase,
 program, full readback and restored operation remain untested.
 Do not use on a connected vehicle.
+
+## V12 physical inspection (2026-12-20)
+Read-only serial build 613196fa71870cf0e1f66621f452df18c549949f, CI 50665316610. Owner reports RECOVERY DONE, DPIDR 2BA01477, CPUID 410FC241, FLASH_OB 03FFFC1E, option word F807FF00 and four FFFFFFFF words, FLASH_STS 00000020, FLASH_CTRL 00000280, FLASH_WRP FFFFFFFF, RCC_CTRL 030355C3, final DP CTRL/STAT F0000040. RDP1 remains active; HSI ready, no WRP bits asserted, flash controller locked. No erase, programming or protection transition performed. Physical restore remains unqualified. Do not infer write access from register reads.
