@@ -57,3 +57,50 @@ conditional on MCU identity. Reference: N32G43x user manual v2.5.0
 sections 2.2.1.8–9 and 2.2.4.1.
 No protection changes; L1 to L0 would erase main Flash on N32G43x.
 The physical V4 result is not yet known.
+
+
+## v11: two-pass stock backup on an isolated bench
+
+The new optional DUMP command is a fixed 1 KiB block of the 128 KiB stock
+flash, using DMA channel 1 as demonstrated on the reference N32G432.
+Reference: https://github.com/razziedazzel/mazda6-canbox-firmware/blob/17233a1e073b1f7e9e05caedfaeb0fd2ec31d441/tools/dma-dump.tcl (MIT).
+The probe first checks the existing SWD identification, RDP1/RDP2 and
+DBG_ID, and requires application VTOR 0x08002800. On each block it checks
+DMA flags and all eight channel enable bits, saves channel 1 configuration
+and 1 KiB SRAM at 0x20004000, copies, validates transfer completion,
+reads the block, restores the SRAM and channel configuration, and
+releases SWD. Only this SRAM range, channel 1 registers/flags and the DMA
+clock bit are writable. No reset, flash programming, erase or option-byte
+changes are implemented. The target CPU remains running, so RAM and DMA
+ownership assumptions require an isolated, powered bench and interrupting
+a session can leave volatile state disturbed. If any command stops, power
+cycle the isolated Raise after disconnecting SWD; retain the session log.
+Never use this on a connected vehicle. The V0112 hardware is not yet
+tested with v11. CI is a protocol/transfer model and ESP build, not a
+physical readout.
+
+1. Disconnect Raise from the ESP32 before flashing the ESP32-only merged
+   `raise-swd-diag.bin` to its own flash at 0x0. See existing wiring above.
+   On Windows, with the artifact extracted and COM8 replaced as needed:
+
+       py -m pip install esptool==4.8.1 pyserial
+       py -m esptool --chip esp32s3 --port COM8 write_flash 0x0 raise-swd-diag.bin
+2. Reconnect only GPIO8, GPIO10 and common GND to confirmed pads with
+   supplies off. Power Raise separately, no CAN or head-unit connection.
+3. On Windows, close miniterm. Install pyserial if needed (`py -m pip install pyserial`).
+   Run in the extracted artifact directory:
+
+       py backup_raise.py COM8
+
+   Replace COM8 with the actual ESP32 serial COM port. Allow several minutes.
+   If the fast connection fails, power-cycle the isolated Raise, then use
+   `py backup_raise.py COM8 --slow --output raise-backup-slow`.
+   Do not run overlapping sessions. The output directory must not exist.
+
+The Python tool saves two separate 131072-byte passes, requires correct
+block addresses, CRC-32, complete responses, identical bytes, plausible
+loader and app vector tables, and the V0112 version tag before writing
+full-flash-128k.bin and SHA256SUMS.txt. A partial/mismatched pass remains
+available for investigation and is not labelled a qualified backup.
+No automatic installation or data upload. Power-cycle Raise after the
+session with SWD disconnected. Retain both passes and session.log.

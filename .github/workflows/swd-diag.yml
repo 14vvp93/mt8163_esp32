@@ -20,6 +20,10 @@ jobs:
         run: g++ -std=c++11 -Wall -Wextra -Werror -Itools/swd_diag/src tools/swd_diag/tests/test_swd.cpp -o /tmp/swd-test && /tmp/swd-test
       - name: Identification regression
         run: g++ -std=c++11 -Wall -Wextra -Werror -Itools/swd_diag/src tools/swd_diag/tests/test_diag.cpp -o /tmp/swd-ident-test && /tmp/swd-ident-test
+      - name: Backup model regression
+        run: g++ -std=c++11 -Wall -Wextra -Werror -Itools/swd_diag/src tools/swd_diag/tests/test_backup.cpp -o /tmp/swd-backup-test && /tmp/swd-backup-test
+      - name: Host backup validation
+        run: python3 -m unittest discover -s tools/swd_diag/tests -p test_backup_host.py
       - run: pip install platformio==6.1.18 esptool==4.8.1
       - run: pio run -d tools/swd_diag -e esp32s3
       - name: Merge ESP image
@@ -27,10 +31,10 @@ jobs:
           mkdir artifact
           B=tools/swd_diag/.pio/build/esp32s3
           python -m esptool --chip esp32s3 merge_bin -o artifact/raise-swd-diag.bin --flash_mode dio --flash_size 4MB 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" 0x10000 "$B/firmware.bin"
-          cp tools/swd_diag/README.md artifact/
-          (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
+          cp tools/swd_diag/README.md tools/swd_diag/backup_raise.py artifact/
+          (cd artifact && sha256sum *.bin backup_raise.py > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: raise-swd-diag-esp32s3-v4
+          name: raise-swd-diag-esp32s3-v11
           path: artifact/
           if-no-files-found: error

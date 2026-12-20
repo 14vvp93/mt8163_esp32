@@ -1,5 +1,6 @@
 #pragma once
 #include "swd.h"
+#include "backup.h"
 
 namespace swd {
 inline unsigned parity32(uint32_t data) {
@@ -33,6 +34,7 @@ template<class Bus> Status transfer(Bus& b, bool ap, bool read, unsigned addr, u
 }
 template<class Bus,class Log> class Diagnostic {
     Bus& b; Log& log;
+    friend class Backup<Diagnostic<Bus,Log>,Log>;
     bool op(const char* name,bool ap,bool read,unsigned addr,uint32_t& data) {
         Status s=Status::WAIT;
         for(unsigned i=0;i<16 && s==Status::WAIT;++i)
@@ -65,13 +67,29 @@ template<class Bus,class Log> class Diagnostic {
         uint32_t actual=0;
         return memory("RCC_AHB_AFTER",0x40021014,actual) && actual==value;
     }
+    bool backupRead(uint32_t addr, uint32_t& value) {
+        uint32_t posted = 0;
+        return apWrite("BACKUP_TAR",4,addr) &&
+            op("BACKUP_READ",true,true,12,posted) &&
+            op("BACKUP_RDBUFF",false,true,12,value);
+    }
+    bool backupWrite(uint32_t addr, uint32_t value) {
+        if (!backupWriteAllowed(addr)) return false;
+        if (addr == dmaClockReg) return dmaClockWrite(value);
+        if (!apWrite("BACKUP_TAR",4,addr) ||
+            !op("BACKUP_WRITE",true,false,12,value)) return false;
+        uint32_t v = 0;
+        // Drain posted transactions and reject sticky bus errors.
+        return op("BACKUP_WRITE_DRAIN",false,true,12,v) &&
+            op("BACKUP_WRITE_STATUS",false,true,4,v) && !(v&0xb2);
+    }
     bool dmaStatus() {
         uint32_t clock=0, d=0;
         if(!memory("RCC_AHB",0x40021014,clock)) return false;
         // Read-only stage: never touch an active DMA controller.
         if(!(clock&1)) { log.note("DMA_CLOCK_OFF"); return true; }
         if(!memory("DMA_STATUS",0x40020000,d)) return false;
-        for(unsigned i=0;i<7;++i) {
+        for(unsigned i=0;i<8;++i) {
             log.value("DMA_CHANNEL",i+1);
             if(!memory("DMA_CTRL",0x40020008+20*i,d)) return false;
             if(!memory("DMA_COUNT",0x4002000c+20*i,d)) return false;
@@ -80,7 +98,8 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false) {
+    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false, uint32_t dumpOffset=0xffffffff) {
+        const bool backup = dumpOffset != 0xffffffff;
         select(b,Mode::CLASSIC);
         uint32_t d=0;
         if(!dpRead("DPIDR",0,d) || d!=0x2ba01477) return false;
@@ -107,15 +126,23 @@ public:
         if((d&0x77)!=0x42) { log.note("CSW_CONFIG_REJECTED"); return false; }
         if(!memory("CPUID",0xe000ed00,d)) return false;
         if((d>>24)!=0x41) { log.note("CPUID_NOT_ARM"); return false; }
-        if(statusOnly || hardware || preflight || survey || dma) {
+        if(statusOnly || hardware || preflight || survey || dma || backup) {
             // N32G43x candidate: read the latched option status, not option bytes.
             if(!memory("N32_CANDIDATE_FLASH_OB",0x4002201c,d)) return false;
             if(d&1) log.note("CANDIDATE_OPTION_BYTE_ERROR");
+            if(backup && ((d&0x80000003u)!=2u)) { log.note("BACKUP_OPTION_STATUS_MISMATCH"); return false; }
             log.value("CANDIDATE_RDP1",(d>>1)&1);
             log.value("CANDIDATE_RDP2",(d>>31)&1);
             if(!memory("N32_CANDIDATE_FLASH_STS",0x4002200c,d)) return false;
             if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
             if(dma && (d!=0x31244317 || !dmaStatus())) return false;
+            if(backup) {
+                if(d != 0x31244317 || !memory("VTOR",0xe000ed08,d) || d != 0x08002800) {
+                    log.note("BACKUP_EXPECTED_N32G432_APP_BOOT"); return false;
+                }
+                Backup<Diagnostic<Bus,Log>,Log> dump(*this,log);
+                if(!dump.run(dumpOffset)) return false;
+            }
             if(survey) {
                 if(d!=0x31244317) return false;
                 if(offset>=0x8000 || (offset&255)) return false;

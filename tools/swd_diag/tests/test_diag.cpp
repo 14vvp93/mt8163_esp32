@@ -107,7 +107,7 @@ int main() {
         for(auto v:values){d.wr();d.ap(v);}
         if(enabled) {
             addresses.push_back(0x40020000);d.wr();d.ap(0);
-            for(unsigned i=0;i<7;++i) {
+            for(unsigned i=0;i<8;++i) {
                 addresses.push_back(0x40020008+20*i);d.wr();d.ap(0);
                 addresses.push_back(0x4002000c+20*i);d.wr();d.ap(i);
             }
