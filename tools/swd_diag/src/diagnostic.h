@@ -1,6 +1,7 @@
 #pragma once
 #include "swd.h"
 #include "backup.h"
+#include "recovery.h"
 
 namespace swd {
 inline unsigned parity32(uint32_t data) {
@@ -35,6 +36,7 @@ template<class Bus> Status transfer(Bus& b, bool ap, bool read, unsigned addr, u
 template<class Bus,class Log> class Diagnostic {
     Bus& b; Log& log;
     friend class Backup<Diagnostic<Bus,Log>,Log>;
+    friend class Recovery<Diagnostic<Bus,Log>,Log>;
     bool op(const char* name,bool ap,bool read,unsigned addr,uint32_t& data) {
         Status s=Status::WAIT;
         for(unsigned i=0;i<16 && s==Status::WAIT;++i)
@@ -83,6 +85,19 @@ template<class Bus,class Log> class Diagnostic {
         return op("BACKUP_WRITE_DRAIN",false,true,12,v) &&
             op("BACKUP_WRITE_STATUS",false,true,4,v) && !(v&0xb2);
     }
+    bool recoveryRead(uint32_t addr,uint32_t& value) {return backupRead(addr,value);}
+    bool recoveryWrite(uint32_t addr,uint32_t value) {
+        if(!recoveryWriteAllowed(addr,value)) return false;
+        if(addr==rccCtrl) {
+            uint32_t old=0;
+            if(!recoveryRead(addr,old) || (old^value)&~1u) return false;
+        }
+        if(!apWrite("RECOVERY_TAR",4,addr) ||
+           !op("RECOVERY_WRITE",true,false,12,value)) return false;
+        uint32_t v=0;
+        return op("RECOVERY_WRITE_DRAIN",false,true,12,v) &&
+            op("RECOVERY_WRITE_STATUS",false,true,4,v) && !(v&0xb2);
+    }
     bool dmaStatus() {
         uint32_t clock=0, d=0;
         if(!memory("RCC_AHB",0x40021014,clock)) return false;
@@ -98,7 +113,7 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
-    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false, uint32_t dumpOffset=0xffffffff) {
+    bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false, uint32_t dumpOffset=0xffffffff, RecoveryMode recovery=RecoveryMode::None, const uint8_t* image=nullptr) {
         const bool backup = dumpOffset != 0xffffffff;
         select(b,Mode::CLASSIC);
         uint32_t d=0;
@@ -126,7 +141,10 @@ public:
         if((d&0x77)!=0x42) { log.note("CSW_CONFIG_REJECTED"); return false; }
         if(!memory("CPUID",0xe000ed00,d)) return false;
         if((d>>24)!=0x41) { log.note("CPUID_NOT_ARM"); return false; }
-        if(statusOnly || hardware || preflight || survey || dma || backup) {
+        if(recovery != RecoveryMode::None) {
+            Recovery<Diagnostic<Bus,Log>,Log> restore(*this,log);
+            if(!restore.run(recovery,image)) return false;
+        } else if(statusOnly || hardware || preflight || survey || dma || backup) {
             // N32G43x candidate: read the latched option status, not option bytes.
             if(!memory("N32_CANDIDATE_FLASH_OB",0x4002201c,d)) return false;
             if(d&1) log.note("CANDIDATE_OPTION_BYTE_ERROR");

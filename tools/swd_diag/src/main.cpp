@@ -1,11 +1,13 @@
 #include <Arduino.h>
 #include "swd.h"
 #include "diagnostic.h"
+#include <mbedtls/sha256.h>
 
 constexpr int IO=8, CLK=10;
 struct GpioBus {
     unsigned half;
     bool pullUp;
+    bool cooperative=false;
     uint64_t preBits=0, postBits=0;
     unsigned samples=0;
     GpioBus(unsigned h, bool u):half(h),pullUp(u){}
@@ -28,11 +30,13 @@ struct GpioBus {
             preBits|=uint64_t(pre)<<samples;
             postBits|=uint64_t(post)<<samples;
         }
-        ++samples; return pre;
+        ++samples;
+        if(cooperative && !(samples&4095u)) delay(1);
+        return pre;
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v11 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, HELP"); }
+static void help() { Serial.println("SWD-DIAG v12 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, RECOVERY LOAD, RECOVERY UNLOCK, RECOVERY RESTORE, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -53,7 +57,7 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v11; both SWD pins high impedance");
+    Serial.println("DONE v12; both SWD pins high impedance");
 }
 struct DiagnosticLog {
     void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
@@ -70,6 +74,44 @@ static void dumpBlock(uint32_t offset, bool slow) {
     const bool ok=diagnostic.run(true,false,false,false,0,false,offset);
     b.stop();
     Serial.println(ok ? "DUMP DONE; pins high impedance" : "DUMP STOP; pins high impedance");
+}
+static uint8_t* recoveryImage=nullptr;
+static const uint8_t recoverySha[32]={0xe0,0x4e,0x37,0xd9,0x08,0x13,0x45,0x53,0xb9,0x05,0xfc,0x10,0x53,0x44,0xbe,0x11,0x7a,0x23,0xf4,0x54,0x34,0x3e,0x9d,0x4c,0x8a,0x94,0x15,0x71,0x1b,0x9b,0xd9,0xc0};
+static void clearRecoveryImage() {free(recoveryImage); recoveryImage=nullptr;}
+static bool verifiedRecoveryImage() {
+    uint8_t actual[32]={};
+    return recoveryImage && mbedtls_sha256_ret(recoveryImage,swd::backupFlashSize,actual,0)==0 &&
+        !memcmp(actual,recoverySha,sizeof(actual));
+}
+static void loadRecoveryImage() {
+    clearRecoveryImage();
+    recoveryImage=static_cast<uint8_t*>(malloc(swd::backupFlashSize));
+    if(!recoveryImage) {Serial.println("RECOVERY LOAD STOP: insufficient ESP RAM"); return;}
+    Serial.println("RECOVERY READY");
+    Serial.setTimeout(8000);
+    for(uint32_t off=0;off<swd::backupFlashSize;off+=1024) {
+        if(Serial.readBytes(reinterpret_cast<char*>(recoveryImage+off),1024)!=1024) {
+            clearRecoveryImage(); Serial.println("RECOVERY LOAD STOP: incomplete data"); return;
+        }
+        Serial.printf("RECOVERY RECEIVED=%lu\n",(unsigned long)(off+1024));
+    }
+    if(!verifiedRecoveryImage()) {
+        clearRecoveryImage(); Serial.println("RECOVERY LOAD STOP: SHA256 mismatch"); return;
+    }
+    Serial.println("RECOVERY IMAGE VERIFIED");
+}
+static void recover(swd::RecoveryMode mode) {
+    if(mode!=swd::RecoveryMode::Info && !verifiedRecoveryImage()) {
+        clearRecoveryImage(); Serial.println("RECOVERY STOP; image required"); return;
+    }
+    GpioBus b{5,true}; DiagnosticLog log;
+    b.cooperative=true;
+    b.begin();
+    swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
+    const bool ok=diagnostic.run(true,false,false,false,0,false,0xffffffff,mode,recoveryImage);
+    b.stop();
+    clearRecoveryImage();
+    Serial.println(ok ? "RECOVERY DONE; pins high impedance" : "RECOVERY STOP; pins high impedance");
 }
 static void identify(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false) {
     GpioBus b{50,true}; DiagnosticLog log;
@@ -91,6 +133,10 @@ void loop() {
             else if(!overflow && !strcmp(line,"PROBE")) probe();
             else if(!overflow && !strcmp(line,"IDENT")) identify();
             else if(!overflow && !strcmp(line,"STATUS")) identify(true);
+            else if(!overflow && !strcmp(line,"RECOVERY INFO")) recover(swd::RecoveryMode::Info);
+            else if(!overflow && !strcmp(line,"RECOVERY LOAD")) loadRecoveryImage();
+            else if(!overflow && !strcmp(line,"RECOVERY UNLOCK")) recover(swd::RecoveryMode::Unlock);
+            else if(!overflow && !strcmp(line,"RECOVERY RESTORE")) recover(swd::RecoveryMode::Restore);
             else if(!overflow && !strcmp(line,"HARDWARE")) identify(true,true);
             else if(!overflow && !strcmp(line,"PREFLIGHT")) identify(true,false,true);
             else if(!overflow && !strcmp(line,"DMA STATUS")) identify(true,false,false,false,0,true);

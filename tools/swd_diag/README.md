@@ -1,7 +1,7 @@
 # Raise SWD diagnostic, independent of CMSIS-DAP
 
 ESP32-S3 4 MB, USB CDC, GPIO8 SWDIO and GPIO10 SWCLK. Both pins remain high
-impedance until an explicit PROBE command. No target reset, flash writes, erase, unlock, or option-byte commands. PROBE performs only DPIDR reads; raw
+impedance until an explicit PROBE command. Legacy diagnostics and DUMP never reset the target, program flash or change protection. V12 adds separately invoked stock-only recovery commands. PROBE performs only DPIDR reads; raw
 three-bit ACK, parity, and turnaround level are printed at two timings and
 three activation sequences, with weak pull-up and pull-down variants.
 
@@ -105,3 +105,61 @@ full-flash-128k.bin and SHA256SUMS.txt. A partial/mismatched pass remains
 available for investigation and is not labelled a qualified backup.
 No automatic installation or data upload. Power-cycle Raise after the
 session with SWD disconnected. Retain both passes and session.log.
+
+
+## v12: owner V0112 recovery preparation
+
+The V11 physical backup succeeded with two identical 128 KiB passes and
+256 independently checked block CRCs. See
+https://github.com/14vvp93/mt8163_canbus/blob/main/docs/research/recovery/N12_OWNER_V0112_BACKUP.md.
+V12 retains the backup commands. The new recovery module follows the
+N32G43x user manual section 2.2 and the MIT-licensed reference implementation
+https://github.com/razziedazzel/mazda6-canbox-firmware/blob/17233a1e073b1f7e9e05caedfaeb0fd2ec31d441/tools/n32g43x.tcl.
+It only accepts the exact owner backup (SHA256
+e04e37d908134553b905fc105344be117a23f454343e9d4c8a9415711b9bd9c0),
+both in the Python host and after transfer into volatile ESP RAM.
+No owner binary is included in the build or repository.
+
+First flash V12 to the ESP only with the Raise disconnected. With the
+same verified SWD wiring, isolate and power the Raise on the bench.
+The immediate non-destructive command is:
+
+    py restore_raise.py COM8 info
+
+This records the five physical option words, latched protection status
+and flash-controller state in recovery-info.log. It writes no target
+memory. It can be used even on a blank/unprotected target. Review this
+log before attempting recovery. The stock reference reports USER/RDP
+word F807FF00; the other four option words must actually be erased FF
+for the reference's option-erase operation to preserve settings.
+Any different configuration stops before the erase. V0112's raw
+option words were not captured by the V11 backup, so the actual
+profile has not yet been physically confirmed.
+
+### Destructive operations — do not execute during identification
+
+The separate `unlock` stage requires an explicit typed confirmation and
+the exact original full dump. It programs RDP1 L0 using the known
+reference sequence, verifies the USER/RDP word and other option
+words, and locks the flash controller. A subsequent power cycle
+automatically erases main Flash. The host cannot qualify this stage
+until the real option configuration is verified and the owner approves
+the operation. Do not interrupt option-byte programming.
+
+The separate `restore` stage requires an explicit typed confirmation
+and the same exact dump. It accepts only confirmed L0 and reference
+option settings, commands the core to halt and checks the halt state,
+enables HSI, unlocks the main controller, compares each 2 KiB page,
+erases only a non-erased differing page, programs required 32-bit
+words and verifies each page. It locks the flash controller before a
+second complete readback (including the erased tail). On failure
+it attempts to lock the controller and never prints full-image match
+unless every word matches. The core is left halted; disconnect SWD
+and power-cycle the isolated target after successful verification.
+No RDP2 programming, automatic RDP re-enable or automatic reset.
+The initial owner protection level is therefore changed if the
+destructive stage is used; decide re-protection separately.
+
+This is a software/model qualification only. Actual flash erase,
+program, full readback and restored operation remain untested.
+Do not use on a connected vehicle.

@@ -117,10 +117,10 @@ def main():
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             raw = port.readline()
-            if raw.startswith(b"SWD-DIAG v11 "):
+            if raw.startswith((b"SWD-DIAG v11 ",b"SWD-DIAG v12 ")):
                 break
         else:
-            raise RuntimeError("Install the v11 ESP32 probe first")
+            raise RuntimeError("Install ESP32 probe v11 or v12 first")
         a = read_pass(port, log, args.output, 1, args.slow)
         b = read_pass(port, log, args.output, 2, args.slow)
     digest = verify(a,b)
