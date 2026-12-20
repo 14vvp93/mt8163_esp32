@@ -174,7 +174,14 @@ public:
     Recovery(Access& access,Log& logger):a(access),log(logger){}
     bool run(RecoveryMode mode,const uint8_t* verifiedImage) {
         if (!inspect()) return false;
-        if (mode==RecoveryMode::Info) return true;
+        if (mode==RecoveryMode::Info) {
+            uint32_t value=0;
+            if (!read(0x40022020,value)) return false;
+            log.value("RECOVERY_FLASH_WRP",value);
+            if (!read(rccCtrl,value)) return false;
+            log.value("RECOVERY_RCC_CTRL",value);
+            return true;
+        }
         if (!verifiedImage) return fail("RECOVERY_IMAGE_NOT_LOADED");
         bool ok=false;
         if (mode==RecoveryMode::Unlock) ok=removeRdp();

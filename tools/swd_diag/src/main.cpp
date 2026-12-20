@@ -36,7 +36,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v12 | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, RECOVERY LOAD, RECOVERY UNLOCK, RECOVERY RESTORE, HELP"); }
+static void help() { Serial.println("SWD-DIAG v12 READ-ONLY RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -134,9 +134,9 @@ void loop() {
             else if(!overflow && !strcmp(line,"IDENT")) identify();
             else if(!overflow && !strcmp(line,"STATUS")) identify(true);
             else if(!overflow && !strcmp(line,"RECOVERY INFO")) recover(swd::RecoveryMode::Info);
-            else if(!overflow && !strcmp(line,"RECOVERY LOAD")) loadRecoveryImage();
-            else if(!overflow && !strcmp(line,"RECOVERY UNLOCK")) recover(swd::RecoveryMode::Unlock);
-            else if(!overflow && !strcmp(line,"RECOVERY RESTORE")) recover(swd::RecoveryMode::Restore);
+
+
+
             else if(!overflow && !strcmp(line,"HARDWARE")) identify(true,true);
             else if(!overflow && !strcmp(line,"PREFLIGHT")) identify(true,false,true);
             else if(!overflow && !strcmp(line,"DMA STATUS")) identify(true,false,false,false,0,true);
