@@ -44,6 +44,10 @@ template<class Access, class Log> class Backup {
     bool write(uint32_t addr, uint32_t v) { return a.backupWrite(addr, v); }
     bool fail(const char* reason) { log.note(reason); return false; }
 
+    bool disableChannel() {
+        uint32_t v = 0;
+        return write(dmaChannel, 0) && read(dmaChannel, v) && !(v & 1);
+    }
     bool prepare() {
         uint32_t v = 0;
         if (!read(dmaClockReg, oldClock)) return false;
@@ -59,6 +63,7 @@ template<class Access, class Log> class Backup {
         }
         for (unsigned i = 0; i < 5; ++i)
             if (!read(dmaChannel + 4 * i, oldChannel[i])) return false;
+        if (oldChannel[0] & 1) return fail("BACKUP_DMA_CHANNEL_ACTIVE");
         for (unsigned i = 0; i < backupWords; ++i)
             if (!read(backupScratch + 4 * i, saved[i])) return false;
         return true;
@@ -72,7 +77,7 @@ template<class Access, class Log> class Backup {
                 return fail("BACKUP_DMA_CONFIG_CHANGED");
         }
         channelTouched = true;
-        if (!write(dmaChannel, 0) || !write(dmaClear, 0x0f) ||
+        if (!disableChannel() || !write(dmaClear, 0x0f) ||
             !write(dmaChannel + 4, backupWords) ||
             !write(dmaChannel + 8, backupFlashBase + offset) ||
             !write(dmaChannel + 12, backupScratch) ||
@@ -86,7 +91,7 @@ template<class Access, class Log> class Backup {
             uint32_t left = 0;
             if (!read(dmaChannel + 4, left)) return false;
             if ((v & 2) && !left) {
-                if (!write(dmaChannel, 0)) return false;
+                if (!disableChannel()) return false;
                 for (unsigned i = 0; i < backupWords; ++i)
                     if (!read(backupScratch + 4 * i, data[i])) return false;
                 return true;
@@ -98,7 +103,7 @@ template<class Access, class Log> class Backup {
         bool ok = true;
         if (channelTouched) {
             // Never restore scratch while the channel may still be writing.
-            if (!write(dmaChannel, 0)) return fail("BACKUP_CLEANUP_CHANNEL_FAILED");
+            if (!disableChannel()) return fail("BACKUP_CLEANUP_CHANNEL_FAILED");
             if (scratchTouched) {
                 for (unsigned i = 0; i < backupWords; ++i)
                     if (!write(backupScratch + 4 * i, saved[i])) ok = false;
@@ -111,6 +116,12 @@ template<class Access, class Log> class Backup {
             for (unsigned i = 1; i < 5; ++i)
                 if (!write(dmaChannel + i * 4, oldChannel[i])) ok = false;
             if (!write(dmaChannel, oldChannel[0])) ok = false;
+            for (unsigned i = 0; i < 5; ++i) {
+                uint32_t v = 0;
+                if (!read(dmaChannel + 4 * i, v) || v != oldChannel[i]) ok = false;
+            }
+            uint32_t flags = 0;
+            if (!read(dmaFlags, flags) || (flags & 0x0f)) ok = false;
         }
         if (clockChanged) {
             // Preserve all unrelated clock bits.

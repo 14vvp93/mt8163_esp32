@@ -74,7 +74,7 @@ template<class Bus,class Log> class Diagnostic {
             op("BACKUP_RDBUFF",false,true,12,value);
     }
     bool backupWrite(uint32_t addr, uint32_t value) {
-        if (!backupWriteAllowed(addr)) return false;
+        if (!backupWriteAllowed(addr) || (addr == dmaClear && value != 0x0f)) return false;
         if (addr == dmaClockReg) return dmaClockWrite(value);
         if (!apWrite("BACKUP_TAR",4,addr) ||
             !op("BACKUP_WRITE",true,false,12,value)) return false;
@@ -134,6 +134,7 @@ public:
             log.value("CANDIDATE_RDP1",(d>>1)&1);
             log.value("CANDIDATE_RDP2",(d>>31)&1);
             if(!memory("N32_CANDIDATE_FLASH_STS",0x4002200c,d)) return false;
+            if(backup && (d&1)) { log.note("BACKUP_FLASH_BUSY"); return false; }
             if(!memory("CANDIDATE_DBG_ID",0xe0042000,d)) return false;
             if(dma && (d!=0x31244317 || !dmaStatus())) return false;
             if(backup) {

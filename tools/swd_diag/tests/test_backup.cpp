@@ -15,7 +15,7 @@ struct Log {
 struct Model {
     std::map<uint32_t,uint32_t> regs;
     std::vector<std::pair<uint32_t,uint32_t>> writes;
-    bool error=false, timeout=false;
+    bool error=false, timeout=false, stuckEnable=false;
     uint32_t failAddress=0;
     unsigned copyCount=0;
     static uint32_t flashWord(uint32_t address) { return address ^ 0xf15412b9u; }
@@ -31,6 +31,7 @@ struct Model {
         writes.emplace_back(a,v);
         if(a==failAddress) return false;
         if(a==swd::dmaClear) { regs[swd::dmaFlags]&=~v;return true; }
+        if(a==swd::dmaChannel && !v && stuckEnable && copyCount) return true;
         regs[a]=v;
         if(a==swd::dmaChannel && (v&1)) {
             assert(v==0x6ac1);
@@ -95,6 +96,13 @@ int main() {
         assert(m.regs==before);
         assert(m.copyCount==unsigned(mode==2 || mode==3));
     }
+    // A channel that cannot be disabled must never be followed by SRAM writes.
+    Model stuck; Log stuckLog; stuck.stuckEnable=true;
+    swd::Backup<Model,Log> stuckBackup(stuck,stuckLog);
+    assert(!stuckBackup.run(0)); assert(stuckLog.values.empty());
+    assert(stuckLog.error=="BACKUP_CLEANUP_CHANNEL_FAILED");
+    for(const auto& w:stuck.writes)
+        assert(w.first<swd::backupScratch || w.first>=swd::backupScratch+swd::backupSize);
     // Do not emit a block if cleanup fails.
     Model m; Log log; m.failAddress=swd::backupScratch+4;
     swd::Backup<Model,Log> b(m,log);

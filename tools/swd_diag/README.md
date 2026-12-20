@@ -68,7 +68,8 @@ The probe first checks the existing SWD identification, RDP1/RDP2 and
 DBG_ID, and requires application VTOR 0x08002800. On each block it checks
 DMA flags and all eight channel enable bits, saves channel 1 configuration
 and 1 KiB SRAM at 0x20004000, copies, validates transfer completion,
-reads the block, restores the SRAM and channel configuration, and
+reads the block, confirms that the DMA channel has stopped, restores and
+verifies the SRAM and channel configuration, and
 releases SWD. Only this SRAM range, channel 1 registers/flags and the DMA
 clock bit are writable. No reset, flash programming, erase or option-byte
 changes are implemented. The target CPU remains running, so RAM and DMA
