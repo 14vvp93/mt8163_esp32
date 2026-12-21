@@ -36,5 +36,14 @@ check().catch(e=>document.body.textContent='FAIL '+e);
 `;
 const file='/tmp/mazda-test.html';
 fs.writeFileSync(file,html.split('init().catch(')[0]+test+'</script></html>');
-const output=execFileSync('google-chrome',['--headless','--no-sandbox','--disable-dev-shm-usage','--user-data-dir=/tmp/mazda-chrome','--virtual-time-budget=10000','--dump-dom','file://'+file],{encoding:'utf8',timeout:30000});
-if(!output.includes('<body>PASS</body>'))throw Error(output.slice(-1000));
+(async()=>{
+ const browser=await require('puppeteer-core').launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+ try{
+  const page=await browser.newPage();
+  page.on('pageerror',e=>console.error(e));
+  await page.goto('file://'+file);
+  await page.waitForFunction(()=>/^(PASS|FAIL)/.test(document.body.textContent));
+  const state=await page.evaluate(()=>document.body.textContent);
+  if(state!=='PASS')throw Error(state);
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

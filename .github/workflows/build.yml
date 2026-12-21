@@ -27,7 +27,9 @@ jobs:
       - name: Capture model regression
         run: g++ -std=c++11 -Wall -Wextra -Werror -Isrc tests/capture_test.cpp -o /tmp/capture-test && /tmp/capture-test
       - name: Phone IndexedDB and CSV regression
-        run: node tests/phone.cjs
+        run: |
+          npm install --no-save --ignore-scripts puppeteer-core@24.15.0
+          node tests/phone.cjs
       - name: USB protocol tests
         run: PYTHONPATH=tools python -m unittest discover -s tests -p 'test_*.py'
       - run: pip install platformio==6.1.18

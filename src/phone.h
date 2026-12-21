@@ -73,9 +73,9 @@ function controls(){
  const s=choice();
  $('start').disabled=!connected||!!active||busy;
  $('rate').disabled=!!active||busy;
- $('stop').disabled=!connected||(!active&&!live&&!driverError)||busy;
+ $('stop').disabled=(!active&&!live&&!driverError)||busy;
  $('mark').disabled=!connected||!active||!sessions.get(live)?.saved||busy||!!pendingMark;
- $('clear').disabled=!s||exporting||busy||s.id===live;
+ $('clear').disabled=!s||exporting||busy||(s.id===live&&(active||!connected||!drained));
  $('save').disabled=!s||!s.saved||exporting;
  if(!s){$('part').replaceChildren();$('info').textContent='Записів немає';return}
  $('info').textContent=s.saved+' кадрів · '+s.lost+' пропущено · '+s.marks.length+' міток · RX '+s.miss+'/'+s.over+' · CAN '+s.bus;
@@ -121,15 +121,16 @@ async function request(url,method='GET'){
   return await r.arrayBuffer();
  }finally{clearTimeout(timer)}
 }
-let pendingMark='',driverError=0;
+let deleting=false,pendingMark='',driverError=0,drained=false;
 async function poll(){
  let delay=100;
+ if(deleting){setTimeout(poll,200);return}
  try{
   const buf=await request('/api/frames?run='+live+'&from='+(sessions.get(live)?.next||0));
   const p=parse(buf), now=Date.now();
   if(live!==p.id){recent=[];previous=0;lastTime=now;live=p.id;$('fps').textContent='0'}
   active=p.active;driverError=p.err;
-  if(live)await storeBatch(p,buf);
+  if(live&&localStorage.getItem('deletedRun')!==String(live))await storeBatch(p,buf);
   const s=sessions.get(live);
   if(pendingMark&&pendingMark.id!==live){pendingMark='';$('notice').textContent='Сесія змінилася, мітку скасовано'}
   if(pendingMark&&s){
@@ -138,7 +139,7 @@ async function poll(){
    sessions.set(live,updated);pendingMark='';$('label').value='';
   }
   connected=true;
-  const lag=p.total-(s?.next||0);
+  const lag=s?p.total-s.next:0;drained=!lag;
   delay=lag?0:active?65:450;
   if(now-lastTime>=1000){
    $('fps').textContent=Math.round((p.total-previous)*1000/(now-lastTime));
@@ -208,14 +209,15 @@ $('idFilter').oninput=render;
 $('save').onclick=download;
 $('clear').onclick=async()=>{
  const s=choice();
- if(!s||s.id===live||!confirm('Видалити вибраний запис з телефона?'))return;
- busy=true;controls();
+ if(!s||$('clear').disabled||!confirm('Видалити вибраний запис з телефона?'))return;
+ busy=true;deleting=true;controls();
  try{
   const t=db.transaction(['runs','blocks'],'readwrite');
   t.objectStore('blocks').delete(range(s.id));t.objectStore('runs').delete(s.id);await done(t);
+  if(s.id===live){localStorage.setItem('deletedRun',String(live));recent=[]}
   sessions.delete(s.id);list(live);
  }catch(e){$('notice').textContent=String(e)}
- finally{busy=false;controls()}
+ finally{busy=false;deleting=false;controls()}
 };
 async function init(){
  const open=indexedDB.open('mazda-bk',1);
