@@ -20,12 +20,14 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Capture model regression
         run: g++ -std=c++11 -Wall -Wextra -Werror -Isrc tests/capture_test.cpp -o /tmp/capture-test && /tmp/capture-test
+      - name: Phone IndexedDB and CSV regression
+        run: node tests/phone.cjs
       - name: USB protocol tests
         run: PYTHONPATH=tools python -m unittest discover -s tests -p 'test_*.py'
       - run: pip install platformio==6.1.18
@@ -37,7 +39,7 @@ jobs:
           cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin artifact/
           cp docs/FLASH.md artifact/
           (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: mazda-can-sniffer-esp32s3-4mb
           path: artifact/
@@ -47,13 +49,13 @@ jobs:
     needs: build
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: pip install -r tools/requirements.txt pyinstaller==6.11.1
       - run: python -m PyInstaller --noconfirm --onefile --windowed --name MazdaCANLogger tools/can_logger.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: mazda-can-windows-logger
           path: dist/MazdaCANLogger.exe

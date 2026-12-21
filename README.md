@@ -1,7 +1,13 @@
 # Mazda CAN Sniffer
 
-ESP32-S3 Super Mini + SN65HVD230, Mazda 3 BK. v0.2 firmware; 4 MiB provisional flash profile. Hardware not yet tested.
+ESP32-S3 Super Mini + SN65HVD230, Mazda 3 BK. Phone logger firmware; 4 MiB provisional flash profile. Hardware not yet tested.
 
+## Phone recording (Ukrainian UI)
+
+Connect to Mazda-CAN (password mazda-sniffer), stay connected without internet, open http://192.168.4.1 in a normal browser tab. Use one tab and one controller. Select 125 for MS or 500 for HS after verifying the physical pair. Start, optionally add marks, Stop, wait for stopped status and download each CSV part. Keep the screen awake. Same-rate Start after Stop makes a new session. Use a stationary vehicle or a passenger.
+
+The phone commits binary batches to IndexedDB for this browser/origin. Reopening resumes the current ESP run. The ESP holds only 1024 frames: outages, screen lock, a slow phone or storage limits can lose data. Gaps are counted separately from driver counters. A reboot or new capture discards any unread tail; it cannot be measured after reset. Export before clearing site data or changing devices. The current run is protected from deletion until another run or a reboot. Use no private browsing. Storage is not guaranteed permanent. One CSV part holds up to 50,000 frames. Sequence starts at 1 per run. Device time is reception time in microseconds since boot. Flags distinguish extended and remote frames. A mark annotates the last committed frame at tap time, not a synchronized physical timestamp. The hex filter only affects the recent view. /monitor retains the grouped ID display and RAM-only CSV.
+ 
 ## Features
 
 - Local Wi-Fi access point `Mazda-CAN` (password `mazda-sniffer`), web UI at http://192.168.4.1; no Internet required.

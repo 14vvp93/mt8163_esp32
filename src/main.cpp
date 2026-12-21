@@ -6,11 +6,16 @@
 #include <atomic>
 #include "capture.h"
 #include "page.h"
+#include "phone.h"
+#include "stream.h"
+#include <esp_system.h>
 
 static WebServer server(80);
 static Capture capture;
 static Row rowSnapshot[Capture::ROWS];
 static Frame logSnapshot[Capture::LOG];
+static uint32_t runId=0;
+static int runRate=0;
 static SemaphoreHandle_t lock;
 static std::atomic<int> requested{0};
 static int active=0; // guarded by lock
@@ -54,7 +59,7 @@ static void canTask(void *) {
             }
             xSemaphoreTake(lock,portMAX_DELAY);
             active=running; lastError=e;
-            if(running) {capture.clear();missed=overrun=busErrors=0;}
+            if(running) {runId=esp_random()|1U;runRate=running;capture.clear();missed=overrun=busErrors=0;}
             xSemaphoreGive(lock);
         }
         if(!running) {vTaskDelay(pdMS_TO_TICKS(20));continue;}
@@ -204,6 +209,21 @@ static void csv() {
     if(chunk.length()) server.sendContent(chunk);
     server.sendContent("");
 }
+static void frames() {
+    uint32_t run=strtoul(server.arg("run").c_str(),nullptr,10);
+    uint64_t cursor=strtoull(server.arg("from").c_str(),nullptr,10);
+    // WebServer serializes handlers. Reuse the CSV scratch buffer, never the live ring.
+    static_assert(sizeof(logSnapshot)>=Phone::HEADER+Phone::LIMIT*Phone::STRIDE,"scratch size");
+    uint8_t *out=reinterpret_cast<uint8_t*>(logSnapshot);
+    xSemaphoreTake(lock,portMAX_DELAY);
+    size_t n=Phone::pack(out,capture,run==runId?cursor:0,runId,runRate,active,
+                         lastError,missed,overrun,busErrors);
+    xSemaphoreGive(lock);
+    server.sendHeader("Cache-Control","no-store");
+    server.setContentLength(n);
+    server.send(200,"application/octet-stream","");
+    server.client().write(out,n);
+}
 void setup() {
     Serial.begin(115200);
     Serial.setTxTimeoutMs(20);
@@ -214,7 +234,9 @@ void setup() {
     if(xTaskCreate(canTask,"can-rx",4096,nullptr,3,nullptr)!=pdPASS) return;
     WiFi.mode(WIFI_AP);
     if(!WiFi.softAP("Mazda-CAN","mazda-sniffer")) return;
-    server.on("/",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
+    server.on("/",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html",PHONE_PAGE);});
+    server.on("/api/frames",HTTP_GET,frames);
+    server.on("/monitor",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
     server.on("/api/status",HTTP_GET,status);
     server.on("/api/mode",HTTP_POST,[]{
         String mode=server.arg("rate");
