@@ -1,23 +1,10 @@
 #include <Arduino.h>
-#include <WiFi.h>
-#include <WebServer.h>
 #include <driver/twai.h>
 #include <esp_timer.h>
 #include <atomic>
 #include "capture.h"
-#include "page.h"
-#include "phone.h"
-#include "stream.h"
 #include <esp_system.h>
 
-static WebServer server(80);
-static Capture capture;
-static Row rowSnapshot[Capture::ROWS];
-// Keep legacy CSV scratch bounded; phone cursor accesses the full ring.
-static constexpr size_t SNAPSHOT=1024;
-static Frame logSnapshot[SNAPSHOT];
-static uint32_t runId=0;
-static int runRate=0;
 static SemaphoreHandle_t lock;
 static std::atomic<int> requested{0};
 static std::atomic<int> profile{0};
@@ -72,7 +59,7 @@ static void canTask(void *) {
             }
             xSemaphoreTake(lock,portMAX_DELAY);
             active=running; lastError=e;
-            if(running) {runId=esp_random()|1U;runRate=running;capture.clear();missed=overrun=busErrors=rec=tec=0;}
+            if(running) {missed=overrun=busErrors=rec=tec=0;}
             xSemaphoreGive(lock);
         }
         if(!running) {vTaskDelay(pdMS_TO_TICKS(20));continue;}
@@ -84,9 +71,6 @@ static void canTask(void *) {
             f.dlc=msg.data_length_code;
             if(f.dlc>8) f.dlc=8;
             if(!msg.rtr) memcpy(f.data,msg.data,f.dlc);
-            xSemaphoreTake(lock,portMAX_DELAY);
-            capture.add(f);
-            xSemaphoreGive(lock);
             uint32_t seq=++sequence;
             if(usbLogging.load()) {
                 UsbFrame item{f,seq,static_cast<uint16_t>(running)};
@@ -126,7 +110,7 @@ static void usbTask(void *) {
                 command[cmdLen]=0;
                 if(!discard) {
                     if(!strcmp(command,"LOG")) {usbLogging.store(true);nextStatus=0;}
-                    else if(!strcmp(command,"END")) {usbLogging.store(false);}
+                    else if(!strcmp(command,"END")) {requested.store(0);usbLogging.store(false);}
                     else if(usbLogging.load()) {
                         if(!strcmp(command,"START 125")) requested.store(125);
                         else if(!strcmp(command,"START 500")) requested.store(500);
@@ -181,62 +165,6 @@ static void usbTask(void *) {
         else vTaskDelay(1);
     }
 }
-static void status() {
-    xSemaphoreTake(lock,portMAX_DELAY);
-    size_t n=capture.rowCount,logs=capture.logCount;
-    memcpy(rowSnapshot,capture.rows,n*sizeof(Row));
-    for(size_t i=0;i<n;++i) capture.rows[i].changed=0;
-    uint64_t received=capture.received, overwritten=capture.overwritten,untracked=capture.untracked;
-    int speed=active,e=lastError;
-    uint32_t m=missed,o=overrun,b=busErrors;
-    xSemaphoreGive(lock);
-    String json; json.reserve(44000);
-    char buf[320];
-    snprintf(buf,sizeof(buf),"{\"active\":%d,\"requested\":%d,\"error\":%d,\"received\":%llu,\"logged\":%u,\"overwritten\":%llu,\"untracked\":%llu,\"missed\":%u,\"overrun\":%u,\"busErrors\":%u,\"rows\":[",speed,requested.load(),e,(unsigned long long)received,(unsigned)logs,(unsigned long long)overwritten,(unsigned long long)untracked,(unsigned)m,(unsigned)o,(unsigned)b);
-    json+=buf;
-    for(size_t i=0;i<n;++i){
-        const Row &r=rowSnapshot[i];char data[17];hexData(data,r.frame);
-        snprintf(buf,sizeof(buf),"%s{\"id\":%u,\"flags\":%u,\"dlc\":%u,\"data\":\"%s\",\"count\":%u,\"period\":%u,\"changed\":%u}",i?",":"",(unsigned)r.frame.id,r.frame.flags,r.frame.dlc,data,(unsigned)r.count,(unsigned)r.period,r.changed);
-        json+=buf;
-    }
-    json+="]}";
-    server.send(200,"application/json",json);
-}
-static void csv() {
-    xSemaphoreTake(lock,portMAX_DELAY);
-    size_t n=capture.logCount<SNAPSHOT?capture.logCount:SNAPSHOT;
-    capture.copyLog(logSnapshot,SNAPSHOT);
-    xSemaphoreGive(lock);
-    server.sendHeader("Content-Disposition","attachment; filename=can-capture.csv");
-    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-    server.send(200,"text/csv","");
-    server.sendContent("timestamp_us,id_hex,extended,rtr,dlc,data_hex\r\n");
-    char buf[100],data[17];
-    String chunk;chunk.reserve(1500);
-    for(size_t i=0;i<n;++i){
-        const Frame &f=logSnapshot[i];hexData(data,f);
-        snprintf(buf,sizeof(buf),"%llu,%lX,%u,%u,%u,%s\r\n",(unsigned long long)f.us,(unsigned long)f.id,f.flags&1,!!(f.flags&2),f.dlc,data);
-        chunk+=buf;
-        if(chunk.length()>1000){server.sendContent(chunk);chunk="";}
-    }
-    if(chunk.length()) server.sendContent(chunk);
-    server.sendContent("");
-}
-static void frames() {
-    uint32_t run=strtoul(server.arg("run").c_str(),nullptr,10);
-    uint64_t cursor=strtoull(server.arg("from").c_str(),nullptr,10);
-    // WebServer serializes handlers. Reuse the CSV scratch buffer, never the live ring.
-    static_assert(sizeof(logSnapshot)>=Phone::HEADER+Phone::LIMIT*Phone::STRIDE,"scratch size");
-    uint8_t *out=reinterpret_cast<uint8_t*>(logSnapshot);
-    xSemaphoreTake(lock,portMAX_DELAY);
-    size_t n=Phone::pack(out,capture,run==runId?cursor:0,runId,runRate,active,
-                         lastError,missed,overrun,busErrors);
-    xSemaphoreGive(lock);
-    server.sendHeader("Cache-Control","no-store");
-    server.setContentLength(n);
-    server.send(200,"application/octet-stream","");
-    server.client().write(out,n);
-}
 void setup() {
     digitalWrite(4,HIGH);
     pinMode(4,OUTPUT);
@@ -244,38 +172,9 @@ void setup() {
     Serial.begin(115200);
     Serial.setTxTimeoutMs(20);
     lock=xSemaphoreCreateMutex();
-    usbQueue=xQueueCreate(1024,sizeof(UsbFrame));
+    usbQueue=xQueueCreate(4096,sizeof(UsbFrame));
     if(!lock || !usbQueue) return;
-    if(xTaskCreate(usbTask,"usb-log",4096,nullptr,2,nullptr)!=pdPASS) return;
-    if(xTaskCreate(canTask,"can-rx",4096,nullptr,3,nullptr)!=pdPASS) return;
-    WiFi.mode(WIFI_AP);
-    if(!WiFi.softAP("Mazda-CAN","mazda-sniffer")) return;
-    server.on("/",HTTP_GET,[]{server.sendHeader("Cache-Control","no-store");server.send_P(200,"text/html",PHONE_PAGE);});
-    server.on("/api/frames",HTTP_GET,frames);
-    server.on("/monitor",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
-    server.on("/api/status",HTTP_GET,status);
-    server.on("/api/diag",HTTP_GET,[]{
-        xSemaphoreTake(lock,portMAX_DELAY);
-        String json=String("{\"version\":\"msdiag-1\",\"profile\":")+profile.load()+",\"rec\":"+rec+",\"tec\":"+tec+"}";
-        xSemaphoreGive(lock);
-        server.send(200,"application/json",json);
-    });
-    server.on("/api/mode",HTTP_POST,[]{
-        String mode=server.arg("rate");
-        if(mode!="0"&&mode!="125"&&mode!="500"){server.send(400,"text/plain","Invalid rate");return;}
-        if(server.hasArg("profile")) {
-            String p=server.arg("profile");
-            if(p!="0"&&p!="1"&&p!="2"){server.send(400,"text/plain","Invalid profile");return;}
-            xSemaphoreTake(lock,portMAX_DELAY);
-            bool stopped=!active&&!requested.load();
-            if(stopped) profile.store(p.toInt());
-            xSemaphoreGive(lock);
-            if(!stopped){server.send(409,"text/plain","Stop first");return;}
-        }
-        requested.store(mode.toInt());
-        server.send(202,"text/plain","Mode requested");
-    });
-    server.on("/api/csv",HTTP_GET,csv);
-    server.begin();
+    if(xTaskCreatePinnedToCore(usbTask,"usb-log",4096,nullptr,2,nullptr,0)!=pdPASS) return;
+    if(xTaskCreatePinnedToCore(canTask,"can-rx",4096,nullptr,3,nullptr,1)!=pdPASS) return;
 }
-void loop() {server.handleClient();delay(2);}
+void loop() {delay(100);}
