@@ -13,25 +13,6 @@
 #include <freertos/queue.h>
 #include <atomic>
 static std::atomic<unsigned> short2{0}, short8{0}, glitches{0}, samples{0};
-static QueueHandle_t rmtDone;
-static bool IRAM_ATTR rmtCallback(rmt_channel_handle_t, const rmt_rx_done_event_data_t *e, void *) {
-    BaseType_t wake=pdFALSE; size_t n=e->num_symbols; xQueueSendFromISR(rmtDone,&n,&wake); return wake==pdTRUE;
-}
-static void rmtTask(void *) {
-    rmt_channel_handle_t ch=nullptr; rmt_rx_channel_config_t c{};
-    c.gpio_num=GPIO_NUM_5; c.clk_src=RMT_CLK_SRC_DEFAULT; c.resolution_hz=10000000; c.mem_block_symbols=64;
-    rmtDone=xQueueCreate(1,sizeof(size_t));
-    if(!rmtDone || rmt_new_rx_channel(&c,&ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
-    rmt_rx_event_callbacks_t cb{}; cb.on_recv_done=rmtCallback;
-    if(rmt_rx_register_event_callbacks(ch,&cb,nullptr)!=ESP_OK || rmt_enable(ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
-    static rmt_symbol_word_t buf[64]; rmt_receive_config_t cfg{}; cfg.signal_range_min_ns=100; cfg.signal_range_max_ns=120000;
-    for(;;) {
-        if(rmt_receive(ch,buf,sizeof(buf),&cfg)!=ESP_OK){vTaskDelay(pdMS_TO_TICKS(100));continue;}
-        size_t n=0; if(xQueueReceive(rmtDone,&n,pdMS_TO_TICKS(250))!=pdPASS){rmt_disable(ch);xQueueReset(rmtDone);rmt_enable(ch);continue;}
-        for(size_t i=0;i<n && i<64;i++) {unsigned d[2]={buf[i].duration0,buf[i].duration1}; for(unsigned t:d){if(!t)continue; ++samples; if(t<15)++glitches; if(t>=17&&t<=23)++short2; if(t>=72&&t<=88)++short8;}}
-        vTaskDelay(pdMS_TO_TICKS(20)+1);
-    }
-}
 static pcnt_unit_handle_t pulseUnit=nullptr;
 static void initPulse() {
     pcnt_unit_config_t u{}; u.low_limit=-30000; u.high_limit=30000;
@@ -47,7 +28,7 @@ static size_t usbWrite(const uint8_t *p,size_t n) {
     return k>0?size_t(k):0;
 }
 
-#include <driver/twai.h>
+#include "soft_can.h"
 #include <esp_timer.h>
 #include <atomic>
 #include "capture.h"
@@ -67,78 +48,39 @@ static std::atomic<bool> usbLogging{false};
 static std::atomic<uint32_t> usbDropped{0}, sequence{0};
 
 
-// Keep physical CTX recessive; TWAI TX is routed to an unused, unwired GPIO.
-// ESP32-S3 listen-only erratum can otherwise drive dominant bits.
-static esp_err_t startCan(int rate) {
-    twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_6,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
-    g.tx_queue_len=0;
-    g.rx_queue_len=512;
-    g.intr_flags=ESP_INTR_FLAG_LEVEL1;
-    twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
-    // 80 MHz APB: BRP * total TQ = 640 for 125 kbit/s.
-    switch(profile.load()) {
-        case 1: t125.brp=32; t125.tseg_1=15; t125.tseg_2=4; break; // 80%
-        case 2: t125.brp=40; t125.tseg_1=13; t125.tseg_2=2; break; // 87.5%
-        default: t125.brp=40; t125.tseg_1=11; t125.tseg_2=4; break; // 75%
-    }
-    t125.sjw=1; t125.triple_sampling=false;
-    twai_timing_config_t t500=TWAI_TIMING_CONFIG_500KBITS();
-    twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
-    esp_err_t e=twai_driver_install(&g,rate==125?&t125:&t500,&f);
-    if(e!=ESP_OK) return e;
-    e=twai_start();
-    if(e!=ESP_OK) twai_driver_uninstall();
-    return e;
+static QueueHandle_t rmtDone;
+static bool IRAM_ATTR rmtCallback(rmt_channel_handle_t, const rmt_rx_done_event_data_t *e, void *) {
+    BaseType_t wake=pdFALSE; size_t n=e->num_symbols; xQueueSendFromISR(rmtDone,&n,&wake); return wake==pdTRUE;
 }
-static void canTask(void *) {
-    esp_task_wdt_add(nullptr);
-    int running=0, attempted=0;
-    uint64_t nextStatus=0;
+static void rmtTask(void *) {
+    rmt_channel_handle_t ch=nullptr; rmt_rx_channel_config_t c{};
+    c.gpio_num=GPIO_NUM_5; c.clk_src=RMT_CLK_SRC_DEFAULT; c.resolution_hz=10000000; c.mem_block_symbols=192;
+    rmtDone=xQueueCreate(1,sizeof(size_t));
+    if(!rmtDone || rmt_new_rx_channel(&c,&ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
+    rmt_rx_event_callbacks_t cb{}; cb.on_recv_done=rmtCallback;
+    if(rmt_rx_register_event_callbacks(ch,&cb,nullptr)!=ESP_OK || rmt_enable(ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
+    static rmt_symbol_word_t buf[192]; rmt_receive_config_t cfg{}; cfg.signal_range_min_ns=100; cfg.signal_range_max_ns=240000;
     for(;;) {
-        esp_task_wdt_reset();
-        int desired=requested.load();
-        if(desired!=attempted) {
-            esp_err_t e=ESP_OK;
-            if(running) {
-                e=twai_stop();
-                if(e==ESP_OK) e=twai_driver_uninstall();
-                running=0;
-            }
-            attempted=desired;
-            if(e==ESP_OK && desired) {
-                e=startCan(desired);
-                if(e==ESP_OK) running=desired;
-            }
-            xSemaphoreTake(lock,portMAX_DELAY);
-            active=running; lastError=e;
-            if(running) {missed=overrun=busErrors=rec=tec=0;}
-            xSemaphoreGive(lock);
+        int rate=requested.load();
+        xSemaphoreTake(lock,portMAX_DELAY); active=rate; xSemaphoreGive(lock);
+        if(!rate){vTaskDelay(2);continue;}
+        if(rmt_receive(ch,buf,sizeof(buf),&cfg)!=ESP_OK){vTaskDelay(pdMS_TO_TICKS(100));continue;}
+        size_t n=0; if(xQueueReceive(rmtDone,&n,pdMS_TO_TICKS(250))!=pdPASS){rmt_disable(ch);xQueueReset(rmtDone);rmt_enable(ch);continue;}
+        for(size_t i=0;i<n && i<192;i++) {unsigned d[2]={buf[i].duration0,buf[i].duration1}; for(unsigned t:d){if(!t)continue; ++samples; if(t<15)++glitches; if(t>=17&&t<=23)++short2; if(t>=72&&t<=88)++short8;}}
+        uint8_t bits[2048]; unsigned count=0; unsigned bit=rate==125?80:20;
+        for(size_t j=0;j<n && j<192;j++){
+            unsigned d[2]={buf[j].duration0,buf[j].duration1}, l[2]={buf[j].level0,buf[j].level1};
+            for(unsigned z=0;z<2;z++){unsigned q=(d[z]+bit/2)/bit;if(q>32)q=32;while(q--&&count<sizeof(bits))bits[count++]=l[z];}
         }
-        if(!running) {vTaskDelay(pdMS_TO_TICKS(20));continue;}
-        twai_message_t msg{};
-        if(twai_receive(&msg,pdMS_TO_TICKS(10))==ESP_OK) {
-            Frame f{};
-            f.us=esp_timer_get_time(); f.id=msg.identifier;
-            f.flags=(msg.extd?1:0)|(msg.rtr?2:0);
-            f.dlc=msg.data_length_code;
-            if(f.dlc>8) f.dlc=8;
-            if(!msg.rtr) memcpy(f.data,msg.data,f.dlc);
-            uint32_t seq=++sequence;
-            if(usbLogging.load()) {
-                UsbFrame item{f,seq,static_cast<uint16_t>(running)};
-                if(xQueueSend(usbQueue,&item,0)!=pdPASS) ++usbDropped;
-            }
+        unsigned valid=0;
+        for(unsigned j=0;j<count;j++)if(!bits[j]&&(j==0||bits[j-1])){
+            Frame f{};if(!decodeCan(bits+j,count-j,f))continue;
+            f.us=esp_timer_get_time();UsbFrame item{f,++sequence,static_cast<uint16_t>(rate)};
+            if(usbLogging.load()&&xQueueSend(usbQueue,&item,0)!=pdPASS)++usbDropped;
+            ++valid; j+=10;
         }
-        const uint64_t now=esp_timer_get_time();
-        if(now>=nextStatus) {
-            nextStatus=now+250000;
-            twai_status_info_t s{};
-            if(twai_get_status_info(&s)==ESP_OK) {
-                xSemaphoreTake(lock,portMAX_DELAY);
-                missed=s.rx_missed_count;overrun=s.rx_overrun_count;busErrors=s.bus_error_count;rec=s.rx_error_counter;tec=s.tx_error_counter;
-                xSemaphoreGive(lock);
-            }
-        }
+        if(count && !valid){xSemaphoreTake(lock,portMAX_DELAY);++busErrors;xSemaphoreGive(lock);}
+        vTaskDelay(1);
     }
 }
 static void hexData(char *out,const Frame &f) {
@@ -231,13 +173,12 @@ extern "C" void app_main() {
     usb.rx_buffer_size=1024; usb.tx_buffer_size=8192;
     if(usb_serial_jtag_driver_install(&usb)!=ESP_OK) return;
     initPulse();
-    xTaskCreatePinnedToCore(rmtTask,"rmt-rx",4096,nullptr,1,nullptr,0);
     esp_task_wdt_config_t wd{}; wd.timeout_ms=5000; wd.idle_core_mask=3; wd.trigger_panic=true;
     if(esp_task_wdt_init(&wd)==ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wd);
     lock=xSemaphoreCreateMutex();
     usbQueue=xQueueCreate(4096,sizeof(UsbFrame));
     if(!lock || !usbQueue) return;
     if(xTaskCreatePinnedToCore(usbTask,"usb-log",4096,nullptr,2,nullptr,0)!=pdPASS) return;
-    if(xTaskCreatePinnedToCore(canTask,"can-rx",4096,nullptr,3,nullptr,1)!=pdPASS) return;
+    if(xTaskCreatePinnedToCore(rmtTask,"rmt-rx",8192,nullptr,3,nullptr,1)!=pdPASS) return;
 }
 
