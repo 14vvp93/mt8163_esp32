@@ -1,5 +1,8 @@
 # Mazda CAN Sniffer
 
+## Current USB-only firmware
+Wi-Fi and HTTP are disabled. Use the Windows logger artifact and native USB data cable. USB queue 4096 frames; CAN RX and USB tasks pinned to separate cores. Existing CSV protocol and desktop tools retained. Start 125 for MS-CAN. Physically disconnect GPIO4 from CTX and pull CTX to 3.3 V through 10–12 kΩ; GPIO6 unwired. The phone instructions below are historical and do not apply to this build. Hardware validation pending.
+
 ESP32-S3 Super Mini + SN65HVD230, Mazda 3 BK. Phone logger firmware; 4 MiB provisional flash profile. Hardware not yet tested.
 
 ## Phone recording (Ukrainian UI)
