@@ -13,7 +13,9 @@
 static WebServer server(80);
 static Capture capture;
 static Row rowSnapshot[Capture::ROWS];
-static Frame logSnapshot[Capture::LOG];
+// Keep legacy CSV scratch bounded; phone cursor accesses the full ring.
+static constexpr size_t SNAPSHOT=1024;
+static Frame logSnapshot[SNAPSHOT];
 static uint32_t runId=0;
 static int runRate=0;
 static SemaphoreHandle_t lock;
@@ -32,7 +34,7 @@ static std::atomic<uint32_t> usbDropped{0}, sequence{0};
 static esp_err_t startCan(int rate) {
     twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_6,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
     g.tx_queue_len=0;
-    g.rx_queue_len=256;
+    g.rx_queue_len=512;
     twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
     twai_timing_config_t t500=TWAI_TIMING_CONFIG_500KBITS();
     twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
@@ -193,8 +195,8 @@ static void status() {
 }
 static void csv() {
     xSemaphoreTake(lock,portMAX_DELAY);
-    size_t n=capture.logCount;
-    capture.copyLog(logSnapshot);
+    size_t n=capture.logCount<SNAPSHOT?capture.logCount:SNAPSHOT;
+    capture.copyLog(logSnapshot,SNAPSHOT);
     xSemaphoreGive(lock);
     server.sendHeader("Content-Disposition","attachment; filename=can-capture.csv");
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
