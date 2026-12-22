@@ -33,6 +33,9 @@ def decode(line, host, notes):
                                     for k, v in zip(keys, p[1:])})
         if row["rate_kbps"] not in (0, 125, 500):
             raise ValueError("invalid rate")
+    elif p[0] in ("D", "R") and len(p) == 6:
+        labels = ("REC", "TEC", "edges", "RX") if p[0] == "D" else ("samples", "2us", "8us", "short")
+        row.update(kind="diagnostic", device_us=number(p[1]), note=" ".join(f"{k}={int(v)}" for k,v in zip(labels,p[2:])))
     elif p[0] == "M" and len(p) == 3:
         token = number(p[2], 0xffffffff)
         row.update(kind="marker", device_us=number(p[1]), note=notes.pop(token, f"Marker {token}"))
