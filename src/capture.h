@@ -14,7 +14,7 @@ struct Row {
     uint8_t changed;
 };
 struct Capture {
-    static constexpr size_t ROWS=256, LOG=1024;
+    static constexpr size_t ROWS=256, LOG=4096;
     Row rows[ROWS]{};
     Frame log[LOG]{};
     size_t rowCount=0, next=0, logCount=0;
@@ -46,8 +46,9 @@ struct Capture {
         if(rowCount==ROWS) { ++untracked; return; }
         rows[rowCount++]={f,1,0,0};
     }
-    void copyLog(Frame *out) const {
-        size_t start=(next+LOG-logCount)%LOG;
-        for(size_t i=0;i<logCount;++i) out[i]=log[(start+i)%LOG];
+    void copyLog(Frame *out, size_t limit=LOG) const {
+        const size_t count=logCount<limit?logCount:limit;
+        size_t start=(next+LOG-count)%LOG;
+        for(size_t i=0;i<count;++i) out[i]=log[(start+i)%LOG];
     }
 };
