@@ -1,0 +1,6 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'ua.mazda.canusb'
+ compileSdk 35
+ defaultConfig { applicationId 'ua.mazda.canusb'; minSdk 26; targetSdk 32; versionCode 1; versionName '1.0' }
+}
