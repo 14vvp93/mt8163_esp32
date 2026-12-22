@@ -23,6 +23,7 @@ label{display:block;margin-bottom:8px}
 <div id="state">З’єднання…</div>
 <div class="row"><select id="rate"><option value="125">MS · 125 кбіт/с</option><option value="500">HS · 500 кбіт/с</option></select>
 <button id="start" disabled>Старт</button><button id="stop" disabled>Стоп</button></div>
+<p class="row"><select id="profile"><option value="0">MS · 75%</option><option value="1">MS · 80%</option><option value="2">MS · 87,5%</option></select><small id="diag">msdiag-1</small></p>
 <p class="row"><span><small>На телефоні</small><b id="saved">0</b></span><span><small>Пропуски</small><b id="lost">0</b></span><span><small>Кадрів/с</small><b id="fps">0</b></span></p>
 <small id="errors"></small><div id="warning"></div><div id="notice"></div>
 <p class="row"><input id="label" placeholder="Напр. відкрив двері" maxlength="64"><button id="mark" disabled>Мітка</button></p>
@@ -73,6 +74,7 @@ function controls(){
  const s=choice();
  $('start').disabled=!connected||!!active||busy;
  $('rate').disabled=!!active||busy;
+ $('profile').disabled=!!active||busy;
  $('stop').disabled=(!active&&!live&&!driverError)||busy;
  $('mark').disabled=!connected||!active||!sessions.get(live)?.saved||busy||!!pendingMark;
  $('clear').disabled=!s||exporting||busy||(s.id===live&&(active||!connected||!drained));
@@ -192,7 +194,7 @@ async function download(){
 }
 async function mode(rate){
  busy=true;controls();$('notice').textContent='';
- try{await request('/api/mode?rate='+rate,'POST')}
+ try{await request('/api/mode?rate='+rate+(+rate===125?'&profile='+$('profile').value:''),'POST')}
  catch(e){$('notice').textContent='Перевір стан приймача · '+e}
  finally{busy=false;controls()}
 }
@@ -229,5 +231,6 @@ async function init(){
  for(const s of await result(db.transaction('runs').objectStore('runs').getAll()))sessions.set(s.id,s);
  list(0);poll();
 }
+setInterval(async()=>{try{const d=JSON.parse(new TextDecoder().decode(await request('/api/diag')));$('diag').textContent=d.version+' · REC '+d.rec+' · TEC '+d.tec}catch(e){}},1500);
 init().catch(e=>$('warning').textContent='Не вдалося відкрити IndexedDB · '+e);
 </script></html>)HTML";
