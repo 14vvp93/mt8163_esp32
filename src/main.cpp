@@ -1,9 +1,34 @@
-#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <driver/gpio.h>
+#include <driver/usb_serial_jtag.h>
+#include <esp_task_wdt.h>
+#include <cstdio>
+#include <cstdlib>
+#include <driver/pulse_cnt.h>
+static pcnt_unit_handle_t pulseUnit=nullptr;
+static void initPulse() {
+    pcnt_unit_config_t u{}; u.low_limit=-30000; u.high_limit=30000;
+    if(pcnt_new_unit(&u,&pulseUnit)!=ESP_OK) return;
+    pcnt_chan_config_t c{}; c.edge_gpio_num=5; c.level_gpio_num=-1;
+    pcnt_channel_handle_t ch=nullptr;
+    if(pcnt_new_channel(pulseUnit,&c,&ch)!=ESP_OK) {pulseUnit=nullptr;return;}
+    pcnt_channel_set_edge_action(ch,PCNT_CHANNEL_EDGE_ACTION_INCREASE,PCNT_CHANNEL_EDGE_ACTION_HOLD);
+    pcnt_unit_enable(pulseUnit); pcnt_unit_clear_count(pulseUnit); pcnt_unit_start(pulseUnit);
+}
+static size_t usbWrite(const uint8_t *p,size_t n) {
+    int k=usb_serial_jtag_write_bytes(p,n,pdMS_TO_TICKS(20));
+    return k>0?size_t(k):0;
+}
+
 #include <driver/twai.h>
 #include <esp_timer.h>
 #include <atomic>
 #include "capture.h"
 #include <esp_system.h>
+#include <esp_intr_alloc.h>
 
 static SemaphoreHandle_t lock;
 static std::atomic<int> requested{0};
@@ -24,6 +49,7 @@ static esp_err_t startCan(int rate) {
     twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_6,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
     g.tx_queue_len=0;
     g.rx_queue_len=512;
+    g.intr_flags=ESP_INTR_FLAG_LEVEL1;
     twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
     // 80 MHz APB: BRP * total TQ = 640 for 125 kbit/s.
     switch(profile.load()) {
@@ -41,9 +67,11 @@ static esp_err_t startCan(int rate) {
     return e;
 }
 static void canTask(void *) {
+    esp_task_wdt_add(nullptr);
     int running=0, attempted=0;
     uint64_t nextStatus=0;
     for(;;) {
+        esp_task_wdt_reset();
         int desired=requested.load();
         if(desired!=attempted) {
             esp_err_t e=ESP_OK;
@@ -103,8 +131,9 @@ static void usbTask(void *) {
     bool discard=false;
     uint64_t nextStatus=0;
     for(;;) {
-        while(Serial.available()) {
-            int c=Serial.read();
+        uint8_t byte;
+        while(usb_serial_jtag_read_bytes(&byte,1,0)==1) {
+            int c=byte;
             if(c=='\r') continue;
             if(c=='\n') {
                 command[cmdLen]=0;
@@ -120,7 +149,7 @@ static void usbTask(void *) {
                             unsigned long token=strtoul(command+5,&end,10);
                             if(end!=command+5 && *end==0) {
                                 int n=snprintf(line,sizeof(line),"M,%llu,%lu\n",(unsigned long long)esp_timer_get_time(),token);
-                                Serial.write((const uint8_t*)line,n);
+                                usbWrite((const uint8_t*)line,n);
                             }
                         }
                     }
@@ -143,10 +172,10 @@ static void usbTask(void *) {
                 (unsigned long long)f.us,(unsigned long)item.seq,item.rate,(unsigned long)f.id,f.flags,f.dlc,data);
             memcpy(batch+used,line,n);used+=n;++packed;
         }
-        if(used && Serial.write((const uint8_t*)batch,used)!=used) {
+        if(used && usbWrite((const uint8_t*)batch,used)!=used) {
             // Conservative: a partial batch may contain valid lines. Sequence gaps are exact.
             usbDropped.fetch_add(packed);
-            Serial.write((uint8_t)'\n');
+            usbWrite((const uint8_t*)"\n",1);
         }
         uint64_t now=esp_timer_get_time();
         if(now>=nextStatus) {
@@ -159,22 +188,29 @@ static void usbTask(void *) {
                 (unsigned long long)now,(unsigned long)sequence.load(),rate,
                 (unsigned long)usbDropped.load(),(unsigned long)m,(unsigned long)o,
                 (unsigned long)b,err,(unsigned)uxQueueMessagesWaiting(usbQueue));
-            Serial.write((const uint8_t*)line,n);
+            usbWrite((const uint8_t*)line,n);
+            int edges=-1;
+            if(pulseUnit && pcnt_unit_get_count(pulseUnit,&edges)==ESP_OK) pcnt_unit_clear_count(pulseUnit);
+            n=snprintf(line,sizeof(line),"D,%llu,%u,%u,%d,%d\n",(unsigned long long)now,(unsigned)rec,(unsigned)tec,edges,gpio_get_level(GPIO_NUM_5));
+            usbWrite((const uint8_t*)line,n);
         }
         if(!used) vTaskDelay(pdMS_TO_TICKS(2));
         else vTaskDelay(1);
     }
 }
-void setup() {
-    digitalWrite(4,HIGH);
-    pinMode(4,OUTPUT);
-    digitalWrite(4,HIGH);
-    Serial.begin(115200);
-    Serial.setTxTimeoutMs(20);
+extern "C" void app_main() {
+    gpio_set_level(GPIO_NUM_4,1);
+    gpio_set_direction(GPIO_NUM_4,GPIO_MODE_OUTPUT);
+    usb_serial_jtag_driver_config_t usb{};
+    usb.rx_buffer_size=1024; usb.tx_buffer_size=8192;
+    if(usb_serial_jtag_driver_install(&usb)!=ESP_OK) return;
+    initPulse();
+    esp_task_wdt_config_t wd{}; wd.timeout_ms=5000; wd.idle_core_mask=3; wd.trigger_panic=true;
+    if(esp_task_wdt_init(&wd)==ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wd);
     lock=xSemaphoreCreateMutex();
     usbQueue=xQueueCreate(4096,sizeof(UsbFrame));
     if(!lock || !usbQueue) return;
     if(xTaskCreatePinnedToCore(usbTask,"usb-log",4096,nullptr,2,nullptr,0)!=pdPASS) return;
     if(xTaskCreatePinnedToCore(canTask,"can-rx",4096,nullptr,3,nullptr,1)!=pdPASS) return;
 }
-void loop() {delay(100);}
+
