@@ -27,8 +27,10 @@ static std::atomic<bool> usbLogging{false};
 static std::atomic<uint32_t> usbDropped{0}, sequence{0};
 
 
+// Keep physical CTX recessive; TWAI TX is routed to an unused, unwired GPIO.
+// ESP32-S3 listen-only erratum can otherwise drive dominant bits.
 static esp_err_t startCan(int rate) {
-    twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_4,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
+    twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT(GPIO_NUM_6,GPIO_NUM_5,TWAI_MODE_LISTEN_ONLY);
     g.tx_queue_len=0;
     g.rx_queue_len=256;
     twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
@@ -225,6 +227,9 @@ static void frames() {
     server.client().write(out,n);
 }
 void setup() {
+    digitalWrite(4,HIGH);
+    pinMode(4,OUTPUT);
+    digitalWrite(4,HIGH);
     Serial.begin(115200);
     Serial.setTxTimeoutMs(20);
     lock=xSemaphoreCreateMutex();
