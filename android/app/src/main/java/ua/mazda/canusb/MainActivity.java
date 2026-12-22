@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
  r[0]="frame";r[2]=p[1];r[3]=p[2];r[4]=p[3];r[5]=p[4];r[6]=""+(flags&1);r[7]=""+((flags>>1)&1);r[8]=p[6];r[9]=p[7];frames++;latest=(p[4]+"  "+p[7]+"\n"+latest);if(latest.length()>3000)latest=latest.substring(0,3000);
  }else if(p.length==10&&p[0].equals("S")){r[0]="status";r[2]=p[1];r[3]=p[2];r[4]=p[3];System.arraycopy(p,4,r,10,6);lastStatus=SystemClock.elapsedRealtime();summary="CAN "+p[3]+" kbps | errors "+p[7]+" | dropped "+p[4]+" | missed "+p[5]+" | overrun "+p[6];
  }else if(p.length==6&&p[0].equals("D")){r[0]="diagnostic";r[2]=p[1];r[16]="REC="+p[2]+" TEC="+p[3]+" edges="+p[4]+" RX="+p[5];
+ }else if(p.length==6&&p[0].equals("R")){r[0]="diagnostic";r[2]=p[1];r[16]="samples="+p[2]+" 2us="+p[3]+" 8us="+p[4]+" short="+p[5];
  }else if(p.length==3&&p[0].equals("M")){r[0]="marker";r[2]=p[1];r[16]=marker.replace("\"","'");}else return;
  w.write(String.join(",",r));w.newLine();}catch(NumberFormatException ignored){}
  }
