@@ -8,6 +8,30 @@
 #include <cstdio>
 #include <cstdlib>
 #include <driver/pulse_cnt.h>
+#include <driver/rmt_rx.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <atomic>
+static std::atomic<unsigned> short2{0}, short8{0}, glitches{0}, samples{0};
+static QueueHandle_t rmtDone;
+static bool IRAM_ATTR rmtCallback(rmt_channel_handle_t, const rmt_rx_done_event_data_t *e, void *) {
+    BaseType_t wake=pdFALSE; size_t n=e->num_symbols; xQueueSendFromISR(rmtDone,&n,&wake); return wake==pdTRUE;
+}
+static void rmtTask(void *) {
+    rmt_channel_handle_t ch=nullptr; rmt_rx_channel_config_t c{};
+    c.gpio_num=GPIO_NUM_5; c.clk_src=RMT_CLK_SRC_DEFAULT; c.resolution_hz=10000000; c.mem_block_symbols=64;
+    rmtDone=xQueueCreate(1,sizeof(size_t));
+    if(!rmtDone || rmt_new_rx_channel(&c,&ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
+    rmt_rx_event_callbacks_t cb{}; cb.on_recv_done=rmtCallback;
+    if(rmt_rx_register_event_callbacks(ch,&cb,nullptr)!=ESP_OK || rmt_enable(ch)!=ESP_OK) {vTaskDelete(nullptr);return;}
+    static rmt_symbol_word_t buf[64]; rmt_receive_config_t cfg{}; cfg.signal_range_min_ns=100; cfg.signal_range_max_ns=120000;
+    for(;;) {
+        if(rmt_receive(ch,buf,sizeof(buf),&cfg)!=ESP_OK){vTaskDelay(pdMS_TO_TICKS(100));continue;}
+        size_t n=0; if(xQueueReceive(rmtDone,&n,pdMS_TO_TICKS(250))!=pdPASS){rmt_disable(ch);xQueueReset(rmtDone);rmt_enable(ch);continue;}
+        for(size_t i=0;i<n && i<64;i++) {unsigned d[2]={buf[i].duration0,buf[i].duration1}; for(unsigned t:d){if(!t)continue; ++samples; if(t<15)++glitches; if(t>=17&&t<=23)++short2; if(t>=72&&t<=88)++short8;}}
+        vTaskDelay(pdMS_TO_TICKS(20)+1);
+    }
+}
 static pcnt_unit_handle_t pulseUnit=nullptr;
 static void initPulse() {
     pcnt_unit_config_t u{}; u.low_limit=-30000; u.high_limit=30000;
@@ -182,7 +206,7 @@ static void usbTask(void *) {
             nextStatus=now+1000000;
             xSemaphoreTake(lock,portMAX_DELAY);
             int rate=active,err=lastError;
-            uint32_t m=missed,o=overrun,b=busErrors;
+            uint32_t m=missed,o=overrun,b=busErrors,rx=rec,tx=tec;
             xSemaphoreGive(lock);
             int n=snprintf(line,sizeof(line),"S,%llu,%lu,%d,%lu,%lu,%lu,%lu,%d,%u\n",
                 (unsigned long long)now,(unsigned long)sequence.load(),rate,
@@ -191,10 +215,12 @@ static void usbTask(void *) {
             usbWrite((const uint8_t*)line,n);
             int edges=-1;
             if(pulseUnit && pcnt_unit_get_count(pulseUnit,&edges)==ESP_OK) pcnt_unit_clear_count(pulseUnit);
-            n=snprintf(line,sizeof(line),"D,%llu,%u,%u,%d,%d\n",(unsigned long long)now,(unsigned)rec,(unsigned)tec,edges,gpio_get_level(GPIO_NUM_5));
+            n=snprintf(line,sizeof(line),"D,%llu,%u,%u,%d,%d\n",(unsigned long long)now,(unsigned)rx,(unsigned)tx,edges,gpio_get_level(GPIO_NUM_5));
+            usbWrite((const uint8_t*)line,n);
+            n=snprintf(line,sizeof(line),"R,%llu,%u,%u,%u,%u\n",(unsigned long long)now,samples.exchange(0),short2.exchange(0),short8.exchange(0),glitches.exchange(0));
             usbWrite((const uint8_t*)line,n);
         }
-        if(!used) vTaskDelay(pdMS_TO_TICKS(2));
+        if(!used) vTaskDelay(1);
         else vTaskDelay(1);
     }
 }
@@ -205,6 +231,7 @@ extern "C" void app_main() {
     usb.rx_buffer_size=1024; usb.tx_buffer_size=8192;
     if(usb_serial_jtag_driver_install(&usb)!=ESP_OK) return;
     initPulse();
+    xTaskCreatePinnedToCore(rmtTask,"rmt-rx",4096,nullptr,1,nullptr,0);
     esp_task_wdt_config_t wd{}; wd.timeout_ms=5000; wd.idle_core_mask=3; wd.trigger_panic=true;
     if(esp_task_wdt_init(&wd)==ESP_ERR_INVALID_STATE) esp_task_wdt_reconfigure(&wd);
     lock=xSemaphoreCreateMutex();
