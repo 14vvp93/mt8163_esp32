@@ -20,6 +20,8 @@ static uint32_t runId=0;
 static int runRate=0;
 static SemaphoreHandle_t lock;
 static std::atomic<int> requested{0};
+static std::atomic<int> profile{0};
+static uint32_t rec=0,tec=0;
 static int active=0; // guarded by lock
 static esp_err_t lastError=ESP_OK;
 static uint32_t missed=0, overrun=0, busErrors=0;
@@ -36,6 +38,13 @@ static esp_err_t startCan(int rate) {
     g.tx_queue_len=0;
     g.rx_queue_len=512;
     twai_timing_config_t t125=TWAI_TIMING_CONFIG_125KBITS();
+    // 80 MHz APB: BRP * total TQ = 640 for 125 kbit/s.
+    switch(profile.load()) {
+        case 1: t125.brp=32; t125.tseg_1=15; t125.tseg_2=4; break; // 80%
+        case 2: t125.brp=40; t125.tseg_1=13; t125.tseg_2=2; break; // 87.5%
+        default: t125.brp=40; t125.tseg_1=11; t125.tseg_2=4; break; // 75%
+    }
+    t125.sjw=1; t125.triple_sampling=false;
     twai_timing_config_t t500=TWAI_TIMING_CONFIG_500KBITS();
     twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();
     esp_err_t e=twai_driver_install(&g,rate==125?&t125:&t500,&f);
@@ -63,7 +72,7 @@ static void canTask(void *) {
             }
             xSemaphoreTake(lock,portMAX_DELAY);
             active=running; lastError=e;
-            if(running) {runId=esp_random()|1U;runRate=running;capture.clear();missed=overrun=busErrors=0;}
+            if(running) {runId=esp_random()|1U;runRate=running;capture.clear();missed=overrun=busErrors=rec=tec=0;}
             xSemaphoreGive(lock);
         }
         if(!running) {vTaskDelay(pdMS_TO_TICKS(20));continue;}
@@ -90,7 +99,7 @@ static void canTask(void *) {
             twai_status_info_t s{};
             if(twai_get_status_info(&s)==ESP_OK) {
                 xSemaphoreTake(lock,portMAX_DELAY);
-                missed=s.rx_missed_count;overrun=s.rx_overrun_count;busErrors=s.bus_error_count;
+                missed=s.rx_missed_count;overrun=s.rx_overrun_count;busErrors=s.bus_error_count;rec=s.rx_error_counter;tec=s.tx_error_counter;
                 xSemaphoreGive(lock);
             }
         }
@@ -245,9 +254,24 @@ void setup() {
     server.on("/api/frames",HTTP_GET,frames);
     server.on("/monitor",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
     server.on("/api/status",HTTP_GET,status);
+    server.on("/api/diag",HTTP_GET,[]{
+        xSemaphoreTake(lock,portMAX_DELAY);
+        String json=String("{\"version\":\"msdiag-1\",\"profile\":")+profile.load()+",\"rec\":"+rec+",\"tec\":"+tec+"}";
+        xSemaphoreGive(lock);
+        server.send(200,"application/json",json);
+    });
     server.on("/api/mode",HTTP_POST,[]{
         String mode=server.arg("rate");
         if(mode!="0"&&mode!="125"&&mode!="500"){server.send(400,"text/plain","Invalid rate");return;}
+        if(server.hasArg("profile")) {
+            String p=server.arg("profile");
+            if(p!="0"&&p!="1"&&p!="2"){server.send(400,"text/plain","Invalid profile");return;}
+            xSemaphoreTake(lock,portMAX_DELAY);
+            bool stopped=!active&&!requested.load();
+            if(stopped) profile.store(p.toInt());
+            xSemaphoreGive(lock);
+            if(!stopped){server.send(409,"text/plain","Stop first");return;}
+        }
         requested.store(mode.toInt());
         server.send(202,"text/plain","Mode requested");
     });
