@@ -8,6 +8,8 @@ on:
       - 'lib/**'
       - 'tests/**'
       - 'platformio.ini'
+      - 'CMakeLists.txt'
+      - 'sdkconfig.defaults'
       - 'docs/FLASH.md'
       - 'tools/**'
       - '!tools/swd_diag/**'
@@ -38,8 +40,7 @@ jobs:
         run: |
           mkdir artifact
           cp .pio/build/esp32s3/{firmware,bootloader,partitions}.bin artifact/
-          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin artifact/
-          cp docs/FLASH.md artifact/
+          printf 'ESP-IDF USB firmware: flash bootloader.bin at 0x0, partitions.bin at 0x8000, firmware.bin at 0x10000. Erase flash first. No boot_app0.bin.\n' > artifact/FLASH.txt
           (cd artifact && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v6
         with:
