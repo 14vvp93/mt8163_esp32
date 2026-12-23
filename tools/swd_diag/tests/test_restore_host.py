@@ -2,7 +2,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import hashlib
 
 spec=importlib.util.spec_from_file_location("restore_raise",pathlib.Path(__file__).resolve().parent.parent/"restore_raise.py")
@@ -29,8 +29,15 @@ class TestRestoreHost(unittest.TestCase):
         serial.write.side_effect=lambda b:len(b)
         serial.readline.side_effect=[b"RECOVERY READY\n"]+[f"RECOVERY RECEIVED={off}\n".encode() for off in range(1024,r.SIZE+1,1024)]+[b"RECOVERY IMAGE VERIFIED\n"]
         log=Mock()
-        r.upload(serial,log,bytes(r.SIZE))
-        self.assertEqual(serial.write.call_count,129)
+        data=bytes(range(256))*(r.SIZE//256)
+        with patch.object(r.time,'sleep') as sleep:
+            r.upload(serial,log,data)
+        writes=[c.args[0] for c in serial.write.call_args_list]
+        self.assertEqual(writes[0],b'RECOVERY LOAD\n')
+        self.assertEqual(len(writes),1+r.SIZE//64)
+        self.assertTrue(all(len(b)==64 for b in writes[1:]))
+        self.assertEqual(b''.join(writes[1:]),data)
+        self.assertEqual(sleep.call_count,r.SIZE//64)
         serial.readline.side_effect=[b"RECOVERY LOAD STOP: SHA256 mismatch\n"]
         with self.assertRaises(RuntimeError):r.expect(serial,log,"RECOVERY IMAGE VERIFIED",1)
 
