@@ -57,7 +57,7 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v13; both SWD pins high impedance");
+    Serial.println("DONE v14; both SWD pins high impedance");
 }
 struct DiagnosticLog {
     void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
@@ -83,7 +83,8 @@ static void dumpBlock(uint32_t offset, bool slow) {
 }
 static uint8_t* recoveryImage=nullptr;
 static const uint8_t recoverySha[32]={0xe0,0x4e,0x37,0xd9,0x08,0x13,0x45,0x53,0xb9,0x05,0xfc,0x10,0x53,0x44,0xbe,0x11,0x7a,0x23,0xf4,0x54,0x34,0x3e,0x9d,0x4c,0x8a,0x94,0x15,0x71,0x1b,0x9b,0xd9,0xc0};
-static void clearRecoveryImage() {free(recoveryImage); recoveryImage=nullptr;}
+static bool candidateReady=false;
+static void clearRecoveryImage() {free(recoveryImage); recoveryImage=nullptr;candidateReady=false;}
 static bool verifiedRecoveryImage() {
     uint8_t actual[32]={};
     return recoveryImage && mbedtls_sha256_ret(recoveryImage,swd::backupFlashSize,actual,0)==0 &&
@@ -107,9 +108,7 @@ static void loadRecoveryImage() {
     Serial.println("RECOVERY IMAGE VERIFIED");
 }
 
-static uint8_t* candidateImage=nullptr;
-static bool candidateReady=false;
-static void clearCandidate() {free(candidateImage);candidateImage=nullptr;candidateReady=false;}
+static void clearCandidate() {candidateReady=false;clearRecoveryImage();}
 static bool hexDigest(const char* src,uint8_t out[32]) {
     if(strlen(src)!=64) return false;
     for(unsigned i=0;i<32;++i) {
@@ -130,40 +129,45 @@ static void loadCandidate(const char* digestText) {
     if(!verifiedRecoveryImage() || !hexDigest(digestText,expected)) {
         Serial.println("PROGRAM STOP: verified stock upload and SHA256 required");return;
     }
-    clearCandidate();
-    candidateImage=static_cast<uint8_t*>(malloc(swd::backupFlashSize));
-    if(!candidateImage) {Serial.println("PROGRAM STOP: insufficient RAM");return;}
+    uint8_t protectedBytes[64];
+    if(mbedtls_sha256_ret(recoveryImage,0x2800,protectedBytes,0)!=0 ||
+       mbedtls_sha256_ret(recoveryImage+0x1F800,0x800,protectedBytes+32,0)!=0) {
+        clearCandidate();Serial.println("PROGRAM STOP: stock region hash failed");return;
+    }
+    candidateReady=false;
     Serial.println("PROGRAM READY");
     Serial.setTimeout(8000);
     for(uint32_t off=0;off<swd::backupFlashSize;off+=1024) {
-        if(Serial.readBytes(reinterpret_cast<char*>(candidateImage+off),1024)!=1024) {
+        if(Serial.readBytes(reinterpret_cast<char*>(recoveryImage+off),1024)!=1024) {
             clearCandidate();Serial.println("PROGRAM STOP: incomplete data");return;
         }
         Serial.printf("PROGRAM RECEIVED=%lu\n",(unsigned long)(off+1024));
     }
     uint32_t sp=0,reset=0;
-    memcpy(&sp,candidateImage+0x2800,4);
-    memcpy(&reset,candidateImage+0x2804,4);
-    const bool valid=mbedtls_sha256_ret(candidateImage,swd::backupFlashSize,actual,0)==0 &&
+    memcpy(&sp,recoveryImage+0x2800,4);
+    memcpy(&reset,recoveryImage+0x2804,4);
+    uint8_t regions[64];
+    const bool valid=mbedtls_sha256_ret(recoveryImage,swd::backupFlashSize,actual,0)==0 &&
         !memcmp(expected,actual,32) &&
-        !memcmp(recoveryImage,candidateImage,0x2800) &&
-        !memcmp(recoveryImage+0x1F800,candidateImage+0x1F800,0x800) &&
+        mbedtls_sha256_ret(recoveryImage,0x2800,regions,0)==0 &&
+        mbedtls_sha256_ret(recoveryImage+0x1F800,0x800,regions+32,0)==0 &&
+        !memcmp(regions,protectedBytes,64) &&
         sp>0x20000000u && sp<=0x20008000u && !(sp&7u) &&
         (reset&1u) && (reset&~1u)>=0x08002800u && (reset&~1u)<0x0801F800u &&
-        memcmp(recoveryImage,candidateImage,swd::backupFlashSize);
+        !verifiedRecoveryImage();
     if(!valid) {clearCandidate();Serial.println("PROGRAM STOP: image validation failed");return;}
     candidateReady=true;
     Serial.println("PROGRAM IMAGE VERIFIED");
 }
 static void writeCandidate() {
-    if(!candidateReady || !candidateImage || !verifiedRecoveryImage()) {
+    if(!candidateReady || !recoveryImage) {
         Serial.println("PROGRAM STOP: verified stock and candidate required");return;
     }
     GpioBus b{5,true};DiagnosticLog log;b.cooperative=true;b.begin();
     swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
     const bool ok=diagnostic.run(true,false,false,false,0,false,0xffffffff,
-                                  swd::RecoveryMode::Restore,candidateImage);
-    b.stop();clearCandidate();clearRecoveryImage();
+                                  swd::RecoveryMode::Restore,recoveryImage);
+    b.stop();clearCandidate();
     Serial.println(ok?"PROGRAM DONE; pins high impedance":"PROGRAM STOP; pins high impedance");
 }
 
