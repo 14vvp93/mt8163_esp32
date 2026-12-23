@@ -51,3 +51,25 @@ Owner bench and vehicle tests confirmed the complete V0112 recovery cycle using 
 - Owner confirmed adapter works in vehicle.
 
 The full-image restore and readback are physically validated for this exact V0112 backup. The precise relock code path, arbitrary image programming, and other N32G432 devices remain unvalidated. Do not remove the pinned-image safety gate until a separate candidate validation and recovery design is reviewed.
+
+
+# Candidate programming design
+
+Keep v13 stock recovery unchanged as the independently validated fallback. Candidate programming is a separate future command, not a relaxation of the pinned stock SHA check.
+
+## Image preparation
+
+Build a 128 KiB image from the verified V0112 backup and a linked application for 0x08002800–0x0801F7FF (116 KiB). Preserve IAP (first 10 KiB) and service tail (last 2 KiB) byte-for-byte. Reject oversize images, invalid vector tables, wrong target, and mismatched hashes. Require a separately supplied expected candidate SHA-256 and verify it on the probe. Never treat a hash as proof of compatibility.
+
+## Acceptance gates
+
+1. Offline candidate construction and tests, no target writes.
+2. Separate probe command with candidate verification; stock recovery commands remain pinned.
+3. Confirm stock backup and recovery availability before any destructive operation.
+4. Require explicit candidate programming confirmation and RDP0. Reuse page erase/program/readback implementation.
+5. Verify entire image before power cycle; check boot and RDP state after reset.
+6. Vehicle functional validation; retain exact stock recovery artifact.
+
+## Limitations
+
+Stock V0112 recovery is physically validated; candidate programming is not. Stock startup returned to RDP1, so the precise relock path must be investigated before assuming RDP0 persists. Do not alter the IAP or service tail as part of application-only development. This document is a design proposal, not an implemented programming command.
