@@ -114,7 +114,7 @@ def main():
         command(port,log,"HELP")
         deadline=time.monotonic()+5
         while time.monotonic()<deadline:
-            if line(port,log).startswith("SWD-DIAG v12 "):
+            if line(port,log).startswith("SWD-DIAG v13 "):
                 break
         else:
             raise RuntimeError("ESP32 probe V12 required")
