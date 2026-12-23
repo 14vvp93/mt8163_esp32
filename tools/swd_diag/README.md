@@ -166,3 +166,7 @@ Do not use on a connected vehicle.
 
 ## V12 physical inspection (2026-12-20)
 Read-only serial build 613196fa71870cf0e1f66621f452df18c549949f, CI 50665316610. Owner reports RECOVERY DONE, DPIDR 2BA01477, CPUID 410FC241, FLASH_OB 03FFFC1E, option word F807FF00 and four FFFFFFFF words, FLASH_STS 00000020, FLASH_CTRL 00000280, FLASH_WRP FFFFFFFF, RCC_CTRL 030355C3, final DP CTRL/STAT F0000040. RDP1 remains active; HSI ready, no WRP bits asserted, flash controller locked. No erase, programming or protection transition performed. Physical restore remains unqualified. Do not infer write access from register reads.
+
+## DMA LOOPBACK (experimental, SRAM only)
+
+`DMA LOOPBACK` uses the existing DMA channel 1 and scratch SRAM 0x20004000 to verify a 256-byte SRAM-to-SRAM transfer. It saves/restores scratch and channel configuration and rejects active DMA. Run on isolated powered bench only. **It does not erase or program Flash, change RDP1, or establish Flash write capability.**

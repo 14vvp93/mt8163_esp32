@@ -139,6 +139,35 @@ template<class Access, class Log> class Backup {
     }
 public:
     Backup(Access& access, Log& logger):a(access),log(logger){}
+    bool loopback() {
+        if (!prepare()) return fail("LOOPBACK_PREPARE_FAILED");
+        bool ok=true; uint32_t v=0;
+        // Reserve the first 256 bytes as source, second half as destination.
+        scratchTouched=true;
+        for(unsigned i=0;i<64 && ok;++i)
+            ok=write(backupScratch+4*i,0x5a3cc3a5u^(i*0x01010101u));
+        if(ok) {
+            channelTouched=true;
+            ok=disableChannel() && write(dmaClear,0x0f) &&
+               write(dmaChannel+4,64) && write(dmaChannel+8,backupScratch) &&
+               write(dmaChannel+12,backupScratch+512) && write(dmaChannel+16,0);
+        }
+        if(ok) ok=write(dmaChannel,0x6ac1);
+        bool complete=false;
+        for(unsigned attempt=0;ok && attempt<64;++attempt) {
+            uint32_t left=0;
+            ok=read(dmaFlags,v) && read(dmaChannel+4,left) && !(v&8);
+            if(ok && (v&2) && !left) {complete=true;break;}
+        }
+        ok=ok && complete && disableChannel();
+        for(unsigned i=0;ok && i<64;++i)
+            ok=read(backupScratch+512+4*i,v) &&
+               v==(0x5a3cc3a5u^(i*0x01010101u));
+        const bool clean=restore();
+        if(!ok || !clean) return fail("DMA_LOOPBACK_FAILED");
+        log.note("DMA_LOOPBACK_OK_SRAM_ONLY");
+        return true;
+    }
     bool run(uint32_t offset) {
         if (!backupOffsetValid(offset)) return fail("BACKUP_BAD_OFFSET");
         const bool copied = prepare() && copy(offset);

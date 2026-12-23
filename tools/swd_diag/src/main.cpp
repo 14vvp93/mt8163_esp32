@@ -36,7 +36,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v12 READ-ONLY RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, HELP"); }
+static void help() { Serial.println("SWD-DIAG v12 READ-ONLY RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DMA LOOPBACK, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -67,6 +67,12 @@ struct DiagnosticLog {
     }
     void note(const char* name) { Serial.println(name); }
 };
+static void dmaLoopback() {
+    GpioBus b{5,true}; DiagnosticLog log; b.cooperative=true; b.begin();
+    swd::Diagnostic<GpioBus,DiagnosticLog> diag(b,log);
+    const bool ok=diag.loopbackRun(); b.stop();
+    Serial.println(ok?"DMA LOOPBACK DONE; pins high impedance":"DMA LOOPBACK STOP; pins high impedance");
+}
 static void dumpBlock(uint32_t offset, bool slow) {
     GpioBus b{slow ? 50u : 5u,true}; DiagnosticLog log;
     b.begin();
@@ -140,6 +146,7 @@ void loop() {
             else if(!overflow && !strcmp(line,"HARDWARE")) identify(true,true);
             else if(!overflow && !strcmp(line,"PREFLIGHT")) identify(true,false,true);
             else if(!overflow && !strcmp(line,"DMA STATUS")) identify(true,false,false,false,0,true);
+            else if(!overflow && !strcmp(line,"DMA LOOPBACK")) dmaLoopback();
             else if(!overflow && (!strncmp(line,"DUMP ",5) || !strncmp(line,"DUMPSLOW ",9))) {
                 const bool slow = line[4]=='S';
                 const char* start=line+(slow?9:5);

@@ -98,6 +98,15 @@ template<class Bus,class Log> class Diagnostic {
         return op("RECOVERY_WRITE_DRAIN",false,true,12,v) &&
             op("RECOVERY_WRITE_STATUS",false,true,4,v) && !(v&0xb2);
     }
+    bool dmaLoopback() {
+        uint32_t ob=0,id=0,vtor=0;
+        if(!memory("LOOPBACK_OB",0x4002201c,ob) || (ob&0x80000003u)!=2u ||
+           !memory("LOOPBACK_ID",0xe0042000,id) || id!=0x31244317 ||
+           !memory("LOOPBACK_VTOR",0xe000ed08,vtor) || vtor!=0x08002800)
+            {log.note("LOOPBACK_TARGET_MISMATCH");return false;}
+        Backup<Diagnostic<Bus,Log>,Log> test(*this,log);
+        return test.loopback();
+    }
     bool dmaStatus() {
         uint32_t clock=0, d=0;
         if(!memory("RCC_AHB",0x40021014,clock)) return false;
@@ -113,6 +122,11 @@ template<class Bus,class Log> class Diagnostic {
     }
 public:
     Diagnostic(Bus& bus,Log& logger):b(bus),log(logger){}
+    bool loopbackRun() {
+        // Reuse established debug initialization and then run the SRAM test.
+        if(!run(true)) return false;
+        return dmaLoopback();
+    }
     bool run(bool statusOnly=false, bool hardware=false, bool preflight=false, bool survey=false, uint32_t offset=0, bool dma=false, uint32_t dumpOffset=0xffffffff, RecoveryMode recovery=RecoveryMode::None, const uint8_t* image=nullptr) {
         const bool backup = dumpOffset != 0xffffffff;
         select(b,Mode::CLASSIC);
