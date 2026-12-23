@@ -36,7 +36,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v12 READ-ONLY RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DMA LOOPBACK, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, RECOVERY INFO, HELP"); }
+static void help() { Serial.println("SWD-DIAG v13 RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DMA LOOPBACK, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, FLASH PREFLIGHT, RECOVERY INFO, RECOVERY LOAD, RECOVERY UNLOCK, RECOVERY RESTORE, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -57,7 +57,7 @@ static void probe() {
             (unsigned long long)b.postBits,b.samples);
         Serial.println(); delay(30);
     }
-    Serial.println("DONE v12; both SWD pins high impedance");
+    Serial.println("DONE v13; both SWD pins high impedance");
 }
 struct DiagnosticLog {
     void value(const char* name,uint32_t d) { Serial.printf("%s=0x%08lX\n",name,(unsigned long)d); }
@@ -140,6 +140,10 @@ void loop() {
             else if(!overflow && !strcmp(line,"IDENT")) identify();
             else if(!overflow && !strcmp(line,"STATUS")) identify(true);
             else if(!overflow && !strcmp(line,"RECOVERY INFO")) recover(swd::RecoveryMode::Info);
+            else if(!overflow && !strcmp(line,"FLASH PREFLIGHT")) recover(swd::RecoveryMode::Info);
+            else if(!overflow && !strcmp(line,"RECOVERY LOAD")) loadRecoveryImage();
+            else if(!overflow && !strcmp(line,"RECOVERY UNLOCK")) recover(swd::RecoveryMode::Unlock);
+            else if(!overflow && !strcmp(line,"RECOVERY RESTORE")) recover(swd::RecoveryMode::Restore);
 
 
 
