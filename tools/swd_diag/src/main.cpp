@@ -36,7 +36,7 @@ struct GpioBus {
     }
     void stop() { pinMode(IO,INPUT); pinMode(CLK,INPUT); }
 };
-static void help() { Serial.println("SWD-DIAG v13 RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DMA LOOPBACK, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, FLASH PREFLIGHT, RECOVERY INFO, RECOVERY LOAD, RECOVERY UNLOCK, RECOVERY RESTORE, HELP"); }
+static void help() { Serial.println("SWD-DIAG v14 RECOVERY | GPIO8=SWDIO GPIO10=SWCLK | SELF (disconnected), PROBE, IDENT, STATUS, HARDWARE, PREFLIGHT, DMA STATUS, DMA LOOPBACK, DUMP <hex offset>, DUMPSLOW <hex offset>, SRAM <hex offset>, FLASH PREFLIGHT, RECOVERY INFO, RECOVERY LOAD, RECOVERY UNLOCK, RECOVERY RESTORE, PROGRAM LOAD <sha256>, PROGRAM WRITE, HELP"); }
 static void self() {
     pinMode(CLK,INPUT); pinMode(IO,INPUT_PULLUP); delay(10); int up=digitalRead(IO);
     pinMode(IO,INPUT_PULLDOWN); delay(10); int down=digitalRead(IO); pinMode(IO,INPUT);
@@ -106,6 +106,67 @@ static void loadRecoveryImage() {
     }
     Serial.println("RECOVERY IMAGE VERIFIED");
 }
+
+static uint8_t* candidateImage=nullptr;
+static bool candidateReady=false;
+static void clearCandidate() {free(candidateImage);candidateImage=nullptr;candidateReady=false;}
+static bool hexDigest(const char* src,uint8_t out[32]) {
+    if(strlen(src)!=64) return false;
+    for(unsigned i=0;i<32;++i) {
+        unsigned value=0;
+        for(unsigned j=0;j<2;++j) {
+            char c=src[i*2+j];
+            int d=(c>='0'&&c<='9')?c-'0':(c>='a'&&c<='f')?c-'a'+10:
+                  (c>='A'&&c<='F')?c-'A'+10:-1;
+            if(d<0) return false;
+            value=(value<<4)|unsigned(d);
+        }
+        out[i]=uint8_t(value);
+    }
+    return true;
+}
+static void loadCandidate(const char* digestText) {
+    uint8_t expected[32],actual[32];
+    if(!verifiedRecoveryImage() || !hexDigest(digestText,expected)) {
+        Serial.println("PROGRAM STOP: verified stock upload and SHA256 required");return;
+    }
+    clearCandidate();
+    candidateImage=static_cast<uint8_t*>(malloc(swd::backupFlashSize));
+    if(!candidateImage) {Serial.println("PROGRAM STOP: insufficient RAM");return;}
+    Serial.println("PROGRAM READY");
+    Serial.setTimeout(8000);
+    for(uint32_t off=0;off<swd::backupFlashSize;off+=1024) {
+        if(Serial.readBytes(reinterpret_cast<char*>(candidateImage+off),1024)!=1024) {
+            clearCandidate();Serial.println("PROGRAM STOP: incomplete data");return;
+        }
+        Serial.printf("PROGRAM RECEIVED=%lu\n",(unsigned long)(off+1024));
+    }
+    uint32_t sp=0,reset=0;
+    memcpy(&sp,candidateImage+0x2800,4);
+    memcpy(&reset,candidateImage+0x2804,4);
+    const bool valid=mbedtls_sha256_ret(candidateImage,swd::backupFlashSize,actual,0)==0 &&
+        !memcmp(expected,actual,32) &&
+        !memcmp(recoveryImage,candidateImage,0x2800) &&
+        !memcmp(recoveryImage+0x1F800,candidateImage+0x1F800,0x800) &&
+        sp>0x20000000u && sp<=0x20008000u && !(sp&7u) &&
+        (reset&1u) && (reset&~1u)>=0x08002800u && (reset&~1u)<0x0801F800u &&
+        memcmp(recoveryImage,candidateImage,swd::backupFlashSize);
+    if(!valid) {clearCandidate();Serial.println("PROGRAM STOP: image validation failed");return;}
+    candidateReady=true;
+    Serial.println("PROGRAM IMAGE VERIFIED");
+}
+static void writeCandidate() {
+    if(!candidateReady || !candidateImage || !verifiedRecoveryImage()) {
+        Serial.println("PROGRAM STOP: verified stock and candidate required");return;
+    }
+    GpioBus b{5,true};DiagnosticLog log;b.cooperative=true;b.begin();
+    swd::Diagnostic<GpioBus,DiagnosticLog> diagnostic(b,log);
+    const bool ok=diagnostic.run(true,false,false,false,0,false,0xffffffff,
+                                  swd::RecoveryMode::Restore,candidateImage);
+    b.stop();clearCandidate();clearRecoveryImage();
+    Serial.println(ok?"PROGRAM DONE; pins high impedance":"PROGRAM STOP; pins high impedance");
+}
+
 static void recover(swd::RecoveryMode mode) {
     if(mode!=swd::RecoveryMode::Info && !verifiedRecoveryImage()) {
         clearRecoveryImage(); Serial.println("RECOVERY STOP; image required"); return;
@@ -129,7 +190,7 @@ static void identify(bool statusOnly=false, bool hardware=false, bool preflight=
 }
 void setup() { pinMode(IO,INPUT); pinMode(CLK,INPUT); Serial.begin(115200); }
 void loop() {
-    static char line[24]; static unsigned n=0; static bool overflow=false;
+    static char line[96]; static unsigned n=0; static bool overflow=false;
     while(Serial.available()) {
         int c=Serial.read();
         if(c=='\r'||c=='\n') {
@@ -144,6 +205,8 @@ void loop() {
             else if(!overflow && !strcmp(line,"RECOVERY LOAD")) loadRecoveryImage();
             else if(!overflow && !strcmp(line,"RECOVERY UNLOCK")) recover(swd::RecoveryMode::Unlock);
             else if(!overflow && !strcmp(line,"RECOVERY RESTORE")) recover(swd::RecoveryMode::Restore);
+            else if(!overflow && !strncmp(line,"PROGRAM LOAD ",13)) loadCandidate(line+13);
+            else if(!overflow && !strcmp(line,"PROGRAM WRITE")) writeCandidate();
 
 
 
