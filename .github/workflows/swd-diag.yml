@@ -39,6 +39,6 @@ jobs:
           (cd artifact && sha256sum *.bin backup_raise.py restore_raise.py > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: raise-swd-diag-esp32s3-v12
+          name: raise-swd-diag-esp32s3-v13
           path: artifact/
           if-no-files-found: error
