@@ -49,9 +49,12 @@ def upload(port, log, data):
     expect(port,log,"RECOVERY READY",10)
     for offset in range(0,SIZE,1024):
         block = data[offset:offset+1024]
-        if port.write(block) != len(block):
-            raise RuntimeError("Incomplete ESP upload")
-        port.flush()
+        for pos in range(0,len(block),64):
+            chunk=block[pos:pos+64]
+            if port.write(chunk) != len(chunk):
+                raise RuntimeError("Incomplete ESP upload")
+            port.flush()
+            time.sleep(0.02)
         expect(port,log,f"RECOVERY RECEIVED={offset+1024}",15)
     expect(port,log,"RECOVERY IMAGE VERIFIED",10)
 
@@ -89,7 +92,7 @@ def execute(port,log,mode):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("port")
-    p.add_argument("mode", choices=["info","unlock","restore"])
+    p.add_argument("mode", choices=["info","upload","unlock","restore"])
     p.add_argument("--image", type=Path)
     p.add_argument("--log", type=Path, default=None)
     args=p.parse_args()
@@ -98,13 +101,15 @@ def main():
         if args.image is None:
             p.error("--image required")
         data=image_bytes(args.image)
-        if args.mode=="unlock":
+        if args.mode=="upload":
+            phrase=None
+        elif args.mode=="unlock":
             print("Unlock changes option bytes. Power-cycle after success will mass-erase Raise.")
             phrase="ERASE RAISE V0112"
         else:
             print("Restore programs the exact V0112 backup onto an RDP0 N32G432. Core stays halted.")
             phrase="RESTORE RAISE V0112"
-        if input("Type "+phrase+" to proceed: ").strip()!=phrase:
+        if phrase and input("Type "+phrase+" to proceed: ").strip()!=phrase:
             print("Cancelled. No target operations.");return
     import serial
     path=args.log or Path("recovery-"+args.mode+".log")
@@ -120,9 +125,12 @@ def main():
             raise RuntimeError("ESP32 SWD-DIAG v13 required")
         if data is not None:
             upload(port,log,data)
-        execute(port,log,args.mode)
+        if args.mode!="upload":
+            execute(port,log,args.mode)
+        else:
+            print("UPLOAD VERIFIED; no target write command sent")
     print("Recovery stage complete. Read log:",path)
-    if args.mode!="info":
+    if args.mode in ("unlock","restore"):
         print("Disconnect SWD and power-cycle Raise before the next stage. RDP is not re-enabled automatically.")
 
 
