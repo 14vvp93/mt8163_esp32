@@ -117,7 +117,7 @@ def main():
             if line(port,log).startswith("SWD-DIAG v13 "):
                 break
         else:
-            raise RuntimeError("ESP32 probe V12 required")
+            raise RuntimeError("ESP32 SWD-DIAG v13 required")
         if data is not None:
             upload(port,log,data)
         execute(port,log,args.mode)
