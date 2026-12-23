@@ -45,6 +45,32 @@ class TestRestoreHost(unittest.TestCase):
         serial.readline.side_effect=[b"RECOVERY LOAD STOP: SHA256 mismatch\n"]
         with self.assertRaises(RuntimeError):r.expect(serial,log,"RECOVERY IMAGE VERIFIED",1)
 
+class TestProgramHost(unittest.TestCase):
+    def test_candidate_upload(self):
+        port=Mock()
+        port.write.side_effect=lambda b:len(b)
+        port.readline.side_effect=[b"PROGRAM READY\n"]+[f"PROGRAM RECEIVED={off}\n".encode() for off in range(1024,r.SIZE+1,1024)]+[b"PROGRAM IMAGE VERIFIED\n"]
+        data=bytes(r.SIZE)
+        with patch.object(r.time,"sleep"):
+            r.upload(port,Mock(),data,candidate=True)
+        writes=[call.args[0] for call in port.write.call_args_list]
+        self.assertEqual(writes[0],("PROGRAM LOAD "+hashlib.sha256(data).hexdigest()+"\n").encode())
+        self.assertEqual(b"".join(writes[1:]),data)
+        self.assertNotIn(b"PROGRAM WRITE\n",writes)
+
+    def test_program_requires_full_readback(self):
+        port=Mock()
+        port.readline.side_effect=[b"PROGRAM DONE; pins high impedance\n"]
+        with self.assertRaises(RuntimeError):
+            r.execute(port,Mock(),"program")
+        port.write.assert_called_once_with(b"PROGRAM WRITE\n")
+
+    def test_program_rejects_upload_error(self):
+        port=Mock()
+        port.readline.return_value=b"PROGRAM STOP: image validation failed\n"
+        with self.assertRaises(RuntimeError):
+            r.expect(port,Mock(),"PROGRAM IMAGE VERIFIED",1)
+
 class TestCandidate(unittest.TestCase):
     def test_layout(self):
         stock = bytes(range(256)) * 512
