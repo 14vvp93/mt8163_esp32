@@ -170,3 +170,21 @@ Read-only serial build 613196fa71870cf0e1f66621f452df18c549949f, CI 50665316610.
 ## DMA LOOPBACK (experimental, SRAM only)
 
 `DMA LOOPBACK` uses the existing DMA channel 1 and scratch SRAM 0x20004000 to verify a 256-byte SRAM-to-SRAM transfer. It saves/restores scratch and channel configuration and rejects active DMA. Run on isolated powered bench only. **It does not erase or program Flash, change RDP1, or establish Flash write capability.**
+
+## v13: preflight and one-time recovery-capable ESP image
+
+The v12 ESP serial parser exposed only RECOVERY INFO despite implementing
+RECOVERY LOAD/UNLOCK/RESTORE internals. V13 connects those existing stages
+and includes `FLASH PREFLIGHT` (read-only alias for the full RECOVERY INFO
+register/option inspection). The verified owner backup is transferred into
+ESP volatile RAM using `py restore_raise.py COM8 <mode> --image <file>`.
+The host requires the exact 128 KiB SHA-256 match, and ESP checks it again.
+
+**Do not run `unlock` or `restore` as a test of RDP1 Flash programming.**
+`unlock` changes RDP1 to RDP0 and the next power cycle mass-erases main Flash;
+`restore` is intended only after the RDP0 transition. Both require explicit
+host confirmation. This image packages the recovery commands in advance to
+avoid a second ESP flash if the owner later explicitly approves destructive
+recovery. RDP1-preserving Flash programming remains unproven and is not claimed.
+
+The read-only test is `FLASH PREFLIGHT` or `py restore_raise.py COM8 info`.
