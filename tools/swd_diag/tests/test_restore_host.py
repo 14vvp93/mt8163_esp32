@@ -4,6 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import hashlib
+import sys
+import struct
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import build_candidate as c
 
 spec=importlib.util.spec_from_file_location("restore_raise",pathlib.Path(__file__).resolve().parent.parent/"restore_raise.py")
 r=importlib.util.module_from_spec(spec)
@@ -40,6 +44,30 @@ class TestRestoreHost(unittest.TestCase):
         self.assertEqual(sleep.call_count,r.SIZE//64)
         serial.readline.side_effect=[b"RECOVERY LOAD STOP: SHA256 mismatch\n"]
         with self.assertRaises(RuntimeError):r.expect(serial,log,"RECOVERY IMAGE VERIFIED",1)
+
+class TestCandidate(unittest.TestCase):
+    def test_layout(self):
+        stock = bytes(range(256)) * 512
+        app = struct.pack("<II", 0x20008000, 0x08002809) + b"\x00\xbf"
+        image = c.build(stock, app)
+        self.assertEqual(len(image), 0x20000)
+        self.assertEqual(image[:c.START], stock[:c.START])
+        self.assertEqual(image[c.END:], stock[c.END:])
+        self.assertEqual(image[c.START:c.START+len(app)], app)
+        self.assertEqual(image[c.START+len(app):c.END], b"\xff"*(c.END-c.START-len(app)))
+        self.assertEqual(len(c.build(stock, app.ljust(c.END-c.START,b"\xff"))), 0x20000)
+
+    def test_rejections(self):
+        stock = bytes(0x20000)
+        valid = struct.pack("<II", 0x20008000, 0x08002809) + b"\x00\xbf"
+        for app in (b"", bytes(7), valid.ljust(c.END-c.START+1,b"\xff"),
+                    struct.pack("<II",0x20008004,0x08002809)+b"xx",
+                    struct.pack("<II",0x20008000,0x08002808)+b"xx",
+                    struct.pack("<II",0x20008000,0x0801f801)+b"xx"):
+            with self.subTest(size=len(app)), self.assertRaises(ValueError):
+                c.build(stock,app)
+        with self.assertRaises(ValueError):
+            c.build(stock[:-1],valid)
 
 if __name__=="__main__":
     unittest.main()
