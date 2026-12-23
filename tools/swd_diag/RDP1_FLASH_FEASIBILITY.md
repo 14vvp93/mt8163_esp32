@@ -35,3 +35,19 @@ The DMA loopback never targets Flash. DMA transfers and Flash programming are di
 Changing RDP1 to RDP0 triggers main-Flash erasure after the required reload/power cycle. This is a different, explicitly destructive recovery strategy and requires separate user approval. Preserve the verified full backup and do not confuse an SRAM-only success with authorization to erase or program Flash.
 
 No additional physical operation is authorized by this document.
+
+
+## Physical recovery validation — 2026-12-23
+
+Owner bench and vehicle tests confirmed the complete V0112 recovery cycle using ESP32-S3 SWD-DIAG v13 and the paced host uploader (commit 3911902; CI #32 passed).
+
+- Full 131072-byte backup SHA-256: `e04e37d908134553b905fc105344be117a23f454343e9d4c8a9415711b9bd9c0`.
+- Initial upload failed with incomplete data; 64-byte writes with 20 ms pacing resolved the observed failure. Buffer overflow remains a hypothesis.
+- Upload-only test returned `UPLOAD VERIFIED; no target write command sent`.
+- Unlock returned `RECOVERY_POWER_CYCLE_REQUIRED` and `RECOVERY DONE; pins high impedance`.
+- After power cycle: FLASH_OB `0x03FFFC1C`, option word `0xF8075AA5`, FLASH_STS `0`, FLASH_CTRL `0x80`, WRP `0xFFFFFFFF`: RDP0 confirmed.
+- Restore returned `RECOVERY_FULL_IMAGE_MATCH` and `RECOVERY DONE; pins high impedance`.
+- After boot: FLASH_OB `0x03FFFC1E`, option word `0xF807FF00`, FLASH_STS `0x20`, FLASH_CTRL `0x280`, RCC_CTRL `0x030355C3`: RDP1 returned without an explicit host relock command.
+- Owner confirmed adapter works in vehicle.
+
+The full-image restore and readback are physically validated for this exact V0112 backup. The precise relock code path, arbitrary image programming, and other N32G432 devices remain unvalidated. Do not remove the pinned-image safety gate until a separate candidate validation and recovery design is reviewed.
