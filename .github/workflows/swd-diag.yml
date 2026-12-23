@@ -35,10 +35,10 @@ jobs:
           mkdir artifact
           B=tools/swd_diag/.pio/build/esp32s3
           python -m esptool --chip esp32s3 merge_bin -o artifact/raise-swd-diag.bin --flash_mode dio --flash_size 4MB 0x0 "$B/bootloader.bin" 0x8000 "$B/partitions.bin" 0xe000 "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" 0x10000 "$B/firmware.bin"
-          cp tools/swd_diag/README.md tools/swd_diag/backup_raise.py tools/swd_diag/restore_raise.py artifact/
-          (cd artifact && sha256sum *.bin backup_raise.py restore_raise.py > SHA256SUMS.txt)
+          cp tools/swd_diag/README.md tools/swd_diag/backup_raise.py tools/swd_diag/restore_raise.py tools/swd_diag/build_candidate.py artifact/
+          (cd artifact && sha256sum *.bin backup_raise.py restore_raise.py build_candidate.py > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: raise-swd-diag-esp32s3-v13
+          name: raise-swd-diag-esp32s3-v14
           path: artifact/
           if-no-files-found: error
